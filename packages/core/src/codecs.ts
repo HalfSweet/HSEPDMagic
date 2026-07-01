@@ -75,6 +75,9 @@ export const formatCArray = (
   if (!/^[A-Za-z_]\w*$/.test(name)) {
     throw new Error(`invalid C identifier: ${name}`);
   }
+  if (!Number.isInteger(columns) || columns <= 0) {
+    throw new RangeError(`columns must be a positive integer: ${columns}`);
+  }
 
   const normalized = normalizeBytes(bytes);
   const rows: string[] = [];

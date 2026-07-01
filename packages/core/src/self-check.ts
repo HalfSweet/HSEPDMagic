@@ -39,6 +39,17 @@ assert(
   parseCArray(formatCArray("lut", bytes)).join(",") === bytes.join(","),
   "C array formatter round-trips",
 );
+assert(
+  (() => {
+    try {
+      formatCArray("lut", bytes, 0);
+      return false;
+    } catch {
+      return true;
+    }
+  })(),
+  "C array formatter rejects invalid columns",
+);
 
 assert(
   (() => {
