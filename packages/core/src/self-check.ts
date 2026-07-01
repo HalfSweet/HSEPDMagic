@@ -196,6 +196,21 @@ assert(
   ),
   "profile validator catches reserved masks outside payloads",
 );
+assert(
+  validateControllerProfile({
+    ...ssd1677Profile,
+    rawByteLayout: {
+      ...ssdRawLayout,
+      byteRanges: [
+        { label: "duplicate", offset: 0, length: 1 },
+        { label: "duplicate", offset: 1, length: 1 },
+      ],
+    },
+  }).some(
+    (diagnostic) => diagnostic.code === "profile.duplicateByteRangeLabel",
+  ),
+  "profile validator catches duplicate byte range labels",
+);
 
 const waveform: WaveformIR = {
   id: "minimal-ssd1677",

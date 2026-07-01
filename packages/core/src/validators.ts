@@ -97,8 +97,20 @@ const validateRawByteLayoutShape = (
   }
 
   const occupiedOffsets = new Map<number, string>();
+  const rangeLabels = new Set<string>();
 
   layout.byteRanges?.forEach((range, index) => {
+    if (rangeLabels.has(range.label)) {
+      diagnostics.push(
+        error(
+          "profile.duplicateByteRangeLabel",
+          `duplicate byte range label: ${range.label}`,
+          `${path}.byteRanges.${index}.label`,
+        ),
+      );
+    }
+    rangeLabels.add(range.label);
+
     if (
       !Number.isInteger(range.offset) ||
       !Number.isInteger(range.length) ||
