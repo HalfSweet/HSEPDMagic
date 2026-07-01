@@ -726,6 +726,16 @@ assert(
   validateRawArtifactWithProfile(
     {
       ...decoded.rawArtifact,
+      kind: "bogus" as unknown as typeof decoded.rawArtifact.kind,
+    },
+    layoutProfile,
+  ).some((diagnostic) => diagnostic.code === "codec.invalidArtifactKind"),
+  "raw artifact validator catches invalid artifact kinds",
+);
+assert(
+  validateRawArtifactWithProfile(
+    {
+      ...decoded.rawArtifact,
       byteRanges: [
         { label: "demo", offset: 0, length: 1 },
         { label: "demo", offset: 1, length: 1 },

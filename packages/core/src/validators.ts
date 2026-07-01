@@ -37,6 +37,12 @@ const encodedSpecials = new Set([
   "reserved",
   "profileDefined",
 ]);
+const rawArtifactKinds = new Set([
+  "cArray",
+  "binaryBlob",
+  "registerPayload",
+  "otpDumpReadOnly",
+]);
 
 const validateEncodedByte = (
   value: EncodedNumber,
@@ -941,6 +947,16 @@ export const validateRawArtifactWithProfile = (
         "codec.profileMismatch",
         `artifact profile ${artifact.profileId} does not match ${profile.id}`,
         "profileId",
+      ),
+    );
+  }
+
+  if (!rawArtifactKinds.has(artifact.kind)) {
+    diagnostics.push(
+      error(
+        "codec.invalidArtifactKind",
+        `raw artifact kind is not supported: ${artifact.kind}`,
+        "kind",
       ),
     );
   }
