@@ -294,6 +294,18 @@ assert(
 assert(
   validateControllerProfile({
     ...ssd1677Profile,
+    levelPalettes: [
+      {
+        ...firstSsdPalette,
+        levels: [{ ...firstSsdLevel, rawCode: 256 }],
+      },
+    ],
+  }).some((diagnostic) => diagnostic.code === "profile.invalidLevelRawCode"),
+  "profile validator catches invalid level raw codes",
+);
+assert(
+  validateControllerProfile({
+    ...ssd1677Profile,
     rawByteLayout: {
       ...ssdRawLayout,
       reservedMaskByOffset: { 105: 0xff },
