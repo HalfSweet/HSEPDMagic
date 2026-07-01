@@ -386,6 +386,40 @@ assert(
   "UC8179 waveform encoder round-trips state table payload",
 );
 
+const uc8179MismatchedBindingProject: EpdLutProject = {
+  schemaVersion: 1,
+  profileId: uc8179Profile.id,
+  selectorContexts: [],
+  waveformSets: [
+    {
+      id: "uc8179-mismatch",
+      displayName: "UC8179 mismatch",
+      storageModel: "ucPerTrackStateTable",
+      waveform: {
+        ...uc8179KwWaveform,
+        tracks: [
+          {
+            ...uc8179KwTrack,
+            id: "uc8179.lutww",
+            rawName: "LUTWW",
+          },
+        ],
+        rawBindings: {
+          "uc8179.lutww": "uc8179-lutkw",
+        },
+      },
+    },
+  ],
+  rawArtifacts: [uc8179KwPayload.rawArtifact],
+};
+assert(
+  validateProjectWithProfile(
+    uc8179MismatchedBindingProject,
+    uc8179Profile,
+  ).some((diagnostic) => diagnostic.code === "project.rawBindingTrackMismatch"),
+  "project validator catches raw binding layout track mismatches",
+);
+
 const badUc8179Waveform: WaveformIR = {
   ...uc8179KwWaveform,
   tracks: [

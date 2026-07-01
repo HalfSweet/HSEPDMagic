@@ -919,8 +919,8 @@ export const validateProjectWithProfile = (
     diagnostics.push(...validateSelectorContext(context));
   });
 
-  const rawArtifactIds = new Set(
-    project.rawArtifacts.map((artifact) => artifact.id),
+  const rawArtifactsById = new Map(
+    project.rawArtifacts.map((artifact) => [artifact.id, artifact]),
   );
   const waveformSetIds = new Set<string>();
   project.waveformSets.forEach((set, index) => {
@@ -975,11 +975,27 @@ export const validateProjectWithProfile = (
           );
         }
 
-        if (!rawArtifactIds.has(artifactId)) {
+        const artifact = rawArtifactsById.get(artifactId);
+
+        if (!artifact) {
           diagnostics.push(
             error(
               "project.unknownRawBindingArtifact",
               `waveform set ${set.id} raw binding references unknown raw artifact ${artifactId}`,
+              `waveformSets.${index}.waveform.rawBindings.${trackId}`,
+            ),
+          );
+        }
+
+        const layout = artifact?.layoutId
+          ? findPayloadLayout(profile, artifact.layoutId)
+          : undefined;
+
+        if (layout?.trackId && layout.trackId !== trackId) {
+          diagnostics.push(
+            error(
+              "project.rawBindingTrackMismatch",
+              `waveform set ${set.id} binds track ${trackId} to layout ${layout.id} for ${layout.trackId}`,
               `waveformSets.${index}.waveform.rawBindings.${trackId}`,
             ),
           );
