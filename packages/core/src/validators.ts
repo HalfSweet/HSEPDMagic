@@ -325,7 +325,15 @@ export const validateWaveformWithProfile = (
     const definition = profileTracks.get(track.id);
     const palette = palettes.get(track.levelPaletteId);
 
-    if (definition && definition.role !== track.role) {
+    if (!definition) {
+      diagnostics.push(
+        error(
+          "waveform.unknownTrack",
+          `profile ${profile.id} does not define track ${track.id}`,
+          `tracks.${index}.id`,
+        ),
+      );
+    } else if (definition.role !== track.role) {
       diagnostics.push(
         error(
           "waveform.trackRoleMismatch",

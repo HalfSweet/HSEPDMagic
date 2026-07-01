@@ -98,6 +98,18 @@ const waveform: WaveformIR = {
 };
 
 assertNoErrors(validateWaveformWithProfile(waveform, ssd1677Profile));
+const firstWaveformTrack = waveform.tracks[0];
+assert(firstWaveformTrack !== undefined, "minimal waveform has a track");
+assert(
+  validateWaveformWithProfile(
+    {
+      ...waveform,
+      tracks: [{ ...firstWaveformTrack, id: "missing.track" }],
+    },
+    ssd1677Profile,
+  ).some((diagnostic) => diagnostic.code === "waveform.unknownTrack"),
+  "waveform validator catches unknown tracks",
+);
 
 assertNoErrors(
   decodeRawPayload(
