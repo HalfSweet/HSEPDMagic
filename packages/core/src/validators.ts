@@ -208,8 +208,58 @@ export const validateSelectorContext = (
   context: SelectorContext,
 ): ValidationDiagnostic[] => {
   const diagnostics: ValidationDiagnostic[] = [];
+  const inputIds = new Set<string>();
+  const bitOrderIds = new Set<string>();
   const classIds = new Set<string>();
   const classKeys = new Set<string>();
+
+  context.inputs.forEach((input, index) => {
+    if (inputIds.has(input.id)) {
+      diagnostics.push(
+        error(
+          "selector.duplicateInputId",
+          `duplicate selector input id: ${input.id}`,
+          `inputs.${index}.id`,
+        ),
+      );
+    }
+    inputIds.add(input.id);
+  });
+
+  context.bitOrder.forEach((inputId, index) => {
+    if (bitOrderIds.has(inputId)) {
+      diagnostics.push(
+        error(
+          "selector.duplicateBitOrderInput",
+          `selector bitOrder repeats input: ${inputId}`,
+          `bitOrder.${index}`,
+        ),
+      );
+    }
+    bitOrderIds.add(inputId);
+
+    if (!inputIds.has(inputId)) {
+      diagnostics.push(
+        error(
+          "selector.unknownBitOrderInput",
+          `selector bitOrder references unknown input: ${inputId}`,
+          `bitOrder.${index}`,
+        ),
+      );
+    }
+  });
+
+  context.inputs.forEach((input) => {
+    if (!bitOrderIds.has(input.id)) {
+      diagnostics.push(
+        error(
+          "selector.missingBitOrderInput",
+          `selector bitOrder is missing input: ${input.id}`,
+          "bitOrder",
+        ),
+      );
+    }
+  });
 
   context.classes.forEach((selectorClass, index) => {
     if (classIds.has(selectorClass.id)) {

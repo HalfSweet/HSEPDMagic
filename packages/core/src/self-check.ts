@@ -67,6 +67,30 @@ assert(
   "selector validator catches missing coverage",
 );
 
+const firstSelectorInput = ssdBwrTargetColorContext.inputs[0];
+assert(firstSelectorInput !== undefined, "SSD selector has inputs");
+assert(
+  validateSelectorContext({
+    ...ssdBwrTargetColorContext,
+    inputs: [firstSelectorInput, firstSelectorInput],
+  }).some((diagnostic) => diagnostic.code === "selector.duplicateInputId"),
+  "selector validator catches duplicate inputs",
+);
+assert(
+  validateSelectorContext({
+    ...ssdBwrTargetColorContext,
+    bitOrder: ["targetRed", "missingInput"],
+  }).some((diagnostic) => diagnostic.code === "selector.unknownBitOrderInput"),
+  "selector validator catches unknown bitOrder inputs",
+);
+assert(
+  validateSelectorContext({
+    ...ssdBwrTargetColorContext,
+    bitOrder: ["targetRed"],
+  }).some((diagnostic) => diagnostic.code === "selector.missingBitOrderInput"),
+  "selector validator catches missing bitOrder inputs",
+);
+
 const firstSsdTrack = ssd1677Profile.trackDefinitions[0];
 if (!firstSsdTrack) {
   throw new Error("SSD1677 profile has at least one track");
