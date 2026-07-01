@@ -95,6 +95,8 @@ assert(
 
 const firstSelectorInput = ssdBwrTargetColorContext.inputs[0];
 assert(firstSelectorInput !== undefined, "SSD selector has inputs");
+const firstSelectorClass = ssdBwrTargetColorContext.classes[0];
+assert(firstSelectorClass !== undefined, "SSD selector has classes");
 assert(
   validateSelectorContext({
     ...ssdBwrTargetColorContext,
@@ -122,6 +124,19 @@ assert(
     trackBindings: ssdBwrTargetColorContext.trackBindings.slice(0, 3),
   }).some((diagnostic) => diagnostic.code === "selector.missingTrackBinding"),
   "selector validator catches unbound classes",
+);
+assert(
+  validateSelectorContext({
+    ...ssdBwrTargetColorContext,
+    classes: [
+      {
+        ...firstSelectorClass,
+        effectiveBits: [2, 0] as unknown as readonly (0 | 1)[],
+      },
+      ...ssdBwrTargetColorContext.classes.slice(1),
+    ],
+  }).some((diagnostic) => diagnostic.code === "selector.invalidBit"),
+  "selector validator catches invalid bit values",
 );
 
 const firstSsdTrack = ssd1677Profile.trackDefinitions[0];

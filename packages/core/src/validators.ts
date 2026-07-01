@@ -301,6 +301,20 @@ export const validateSelectorContext = (
       return;
     }
 
+    selectorClass.effectiveBits.forEach((rawBit, bitIndex) => {
+      const bit = Number(rawBit);
+
+      if (bit !== 0 && bit !== 1) {
+        diagnostics.push(
+          error(
+            "selector.invalidBit",
+            `selector class ${selectorClass.id} bit must be 0 or 1: ${rawBit}`,
+            `classes.${index}.effectiveBits.${bitIndex}`,
+          ),
+        );
+      }
+    });
+
     const key = bitKey(selectorClass.effectiveBits);
     if (classKeys.has(key)) {
       diagnostics.push(
