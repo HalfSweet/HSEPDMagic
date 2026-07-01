@@ -143,7 +143,7 @@ export default function Home() {
                     </span>
                   </div>
 
-                  <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="grid divide-y divide-zinc-200 border-y border-zinc-200 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
                     <Metric
                       icon={Table2}
                       label="Tracks"
@@ -249,7 +249,7 @@ function Metric({
   value: number;
 }) {
   return (
-    <div className="rounded-md border border-zinc-200 bg-zinc-50 p-3">
+    <div className="p-3">
       <div className="flex items-center gap-2 text-xs text-zinc-500">
         <Icon className="size-3.5 text-zinc-700" />
         {label}
