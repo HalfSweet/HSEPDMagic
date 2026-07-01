@@ -421,6 +421,33 @@ const uc8179KwLevel = uc8179KwState.levelSelection[0];
 assert(uc8179KwLevel !== undefined, "UC8179 waveform has levels");
 assertNoErrors(validateWaveformWithProfile(uc8179KwWaveform, uc8179Profile));
 assert(
+  validateWaveformWithProfile(
+    {
+      ...uc8179KwWaveform,
+      tracks: [
+        {
+          id: uc8179KwTrack.id,
+          rawName: uc8179KwTrack.rawName,
+          role: uc8179KwTrack.role,
+          levelPaletteId: uc8179KwTrack.levelPaletteId,
+        },
+      ],
+    },
+    uc8179Profile,
+  ).some((diagnostic) => diagnostic.code === "waveform.missingTrackStates"),
+  "waveform validator catches missing UC state tables",
+);
+assert(
+  validateWaveformWithProfile(
+    {
+      ...uc8179KwWaveform,
+      tracks: [{ ...uc8179KwTrack, states: uc8179KwStates.slice(0, 1) }],
+    },
+    uc8179Profile,
+  ).some((diagnostic) => diagnostic.code === "waveform.ucStateCount"),
+  "waveform validator catches UC state count mismatches",
+);
+assert(
   uc8179KwState.levelSelection.map((level) => level.rawCode).join(",") ===
     "0,1,2,3",
   "UC8179 decoder unpacks level selection bit pairs",

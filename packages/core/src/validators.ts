@@ -181,6 +181,21 @@ export const findPayloadLayout = (
 ): PayloadLayout | undefined =>
   profile.payloadLayouts?.find((layout) => layout.id === layoutId);
 
+const ucStateCountForTrack = (
+  profile: ControllerProfile,
+  trackId: string,
+): number | undefined => {
+  const layout = profile.payloadLayouts?.find(
+    (candidate) => candidate.trackId === trackId,
+  );
+
+  if (layout?.payloadLength === undefined || layout.payloadLength % 6 !== 0) {
+    return undefined;
+  }
+
+  return layout.payloadLength / 6;
+};
+
 const rawByteLayoutForArtifact = (
   artifact: RawArtifact,
   profile: ControllerProfile,
@@ -501,6 +516,29 @@ export const validateWaveformWithProfile = (
           `tracks.${index}.states`,
         ),
       );
+    }
+    if (waveform.storageModel === "ucPerTrackStateTable") {
+      if (track.states === undefined) {
+        diagnostics.push(
+          error(
+            "waveform.missingTrackStates",
+            `UC track ${track.id} must contain states`,
+            `tracks.${index}.states`,
+          ),
+        );
+      } else {
+        const stateCount = ucStateCountForTrack(profile, track.id);
+
+        if (stateCount !== undefined && track.states.length !== stateCount) {
+          diagnostics.push(
+            error(
+              "waveform.ucStateCount",
+              `UC track ${track.id} has ${track.states.length} states, expected ${stateCount}`,
+              `tracks.${index}.states`,
+            ),
+          );
+        }
+      }
     }
     track.states?.forEach((state, stateIndex) => {
       if (state.index !== stateIndex) {
