@@ -531,6 +531,30 @@ export const validateWaveformWithProfile = (
     });
   });
 
+  waveform.sharedTiming?.forEach((group, groupIndex) => {
+    if (group.index !== groupIndex) {
+      diagnostics.push(
+        error(
+          "waveform.timingGroupIndexMismatch",
+          `timing group index ${group.index} does not match position ${groupIndex}`,
+          `sharedTiming.${groupIndex}.index`,
+        ),
+      );
+    }
+
+    diagnostics.push(
+      ...validateEncodedByte(group.repeat, `sharedTiming.${groupIndex}.repeat`),
+    );
+    group.phases.forEach((phase, phaseIndex) => {
+      diagnostics.push(
+        ...validateEncodedByte(
+          phase.frames,
+          `sharedTiming.${groupIndex}.phases.${phaseIndex}.frames`,
+        ),
+      );
+    });
+  });
+
   return diagnostics;
 };
 

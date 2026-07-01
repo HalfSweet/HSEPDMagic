@@ -227,6 +227,28 @@ assert(
   ).some((diagnostic) => diagnostic.code === "waveform.trackPaletteMismatch"),
   "waveform validator catches track palette mismatches",
 );
+const badSsdTimingWaveform: WaveformIR = {
+  ...waveform,
+  sharedTiming: [
+    {
+      index: 1,
+      repeat: { raw: 256, special: "none" },
+      phases: [{ label: "phase0", frames: { raw: 1, special: "none" } }],
+    },
+  ],
+};
+assert(
+  validateWaveformWithProfile(badSsdTimingWaveform, ssd1677Profile).some(
+    (diagnostic) => diagnostic.code === "waveform.timingGroupIndexMismatch",
+  ),
+  "waveform validator catches SSD timing group index mismatches",
+);
+assert(
+  validateWaveformWithProfile(badSsdTimingWaveform, ssd1677Profile).some(
+    (diagnostic) => diagnostic.code === "waveform.invalidEncodedByte",
+  ),
+  "waveform validator catches out-of-range SSD timing fields",
+);
 
 const project: EpdLutProject = {
   schemaVersion: 1,
