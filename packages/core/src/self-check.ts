@@ -205,6 +205,27 @@ assert(
   "selector validator catches unbound alias targets",
 );
 
+const firstSelectorBinding = ssdBwrTargetColorContext.trackBindings[0];
+assert(firstSelectorBinding !== undefined, "SSD selector has bindings");
+assert(
+  validateControllerProfile({
+    ...ssd1677Profile,
+    selectorContexts: [
+      {
+        ...ssdBwrTargetColorContext,
+        trackBindings: [
+          {
+            ...firstSelectorBinding,
+            rawTrackName: "wrong.raw.track",
+          },
+          ...ssdBwrTargetColorContext.trackBindings.slice(1),
+        ],
+      },
+    ],
+  }).some((diagnostic) => diagnostic.code === "profile.bindingRawNameMismatch"),
+  "profile validator catches selector binding raw name mismatches",
+);
+
 const firstSsdTrack = ssd1677Profile.trackDefinitions[0];
 if (!firstSsdTrack) {
   throw new Error("SSD1677 profile has at least one track");

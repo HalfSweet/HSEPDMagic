@@ -794,6 +794,9 @@ export const validateControllerProfile = (
 ): ValidationDiagnostic[] => {
   const diagnostics: ValidationDiagnostic[] = [];
   const trackIds = new Set<string>();
+  const profileTracks = new Map(
+    profile.trackDefinitions.map((track) => [track.id, track]),
+  );
   const paletteIds = new Set(
     profile.levelPalettes.map((palette) => palette.id),
   );
@@ -997,12 +1000,21 @@ export const validateControllerProfile = (
     diagnostics.push(...validateSelectorContext(context));
 
     context.trackBindings.forEach((binding, bindingIndex) => {
-      if (!trackIds.has(binding.trackId)) {
+      const bindingTrack = profileTracks.get(binding.trackId);
+      if (!bindingTrack) {
         diagnostics.push(
           error(
             "profile.unknownBindingTrack",
             `selector binding references unknown track: ${binding.trackId}`,
             `selectorContexts.${contextIndex}.trackBindings.${bindingIndex}.trackId`,
+          ),
+        );
+      } else if (binding.rawTrackName !== bindingTrack.rawName) {
+        diagnostics.push(
+          error(
+            "profile.bindingRawNameMismatch",
+            `selector binding ${binding.classId} raw name ${binding.rawTrackName} does not match profile raw name ${bindingTrack.rawName}`,
+            `selectorContexts.${contextIndex}.trackBindings.${bindingIndex}.rawTrackName`,
           ),
         );
       }
