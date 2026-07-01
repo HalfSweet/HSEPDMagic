@@ -1,6 +1,7 @@
 import type {
   ControllerProfile,
   EncodedNumber,
+  EpdLutProject,
   LevelRef,
   PayloadLayout,
   RawArtifact,
@@ -871,6 +872,106 @@ export const validateRawArtifactWithProfile = (
       }
     },
   );
+
+  return diagnostics;
+};
+
+export const validateProjectWithProfile = (
+  project: EpdLutProject,
+  profile: ControllerProfile,
+): ValidationDiagnostic[] => {
+  const diagnostics: ValidationDiagnostic[] = [];
+
+  if (project.schemaVersion !== 1) {
+    diagnostics.push(
+      error(
+        "project.unsupportedSchemaVersion",
+        `project schemaVersion ${project.schemaVersion} is not supported`,
+        "schemaVersion",
+      ),
+    );
+  }
+
+  if (project.profileId !== profile.id) {
+    diagnostics.push(
+      error(
+        "project.profileMismatch",
+        `project profile ${project.profileId} does not match ${profile.id}`,
+        "profileId",
+      ),
+    );
+  }
+
+  const selectorContextIds = new Set(
+    profile.selectorContexts?.map((context) => context.id) ?? [],
+  );
+  project.selectorContexts.forEach((context, index) => {
+    if (selectorContextIds.has(context.id)) {
+      diagnostics.push(
+        error(
+          "project.duplicateSelectorContextId",
+          `duplicate selector context id: ${context.id}`,
+          `selectorContexts.${index}.id`,
+        ),
+      );
+    }
+    selectorContextIds.add(context.id);
+    diagnostics.push(...validateSelectorContext(context));
+  });
+
+  const waveformSetIds = new Set<string>();
+  project.waveformSets.forEach((set, index) => {
+    if (waveformSetIds.has(set.id)) {
+      diagnostics.push(
+        error(
+          "project.duplicateWaveformSetId",
+          `duplicate waveform set id: ${set.id}`,
+          `waveformSets.${index}.id`,
+        ),
+      );
+    }
+    waveformSetIds.add(set.id);
+
+    if (
+      set.selectorContextId !== undefined &&
+      !selectorContextIds.has(set.selectorContextId)
+    ) {
+      diagnostics.push(
+        error(
+          "project.unknownSelectorContext",
+          `waveform set ${set.id} references unknown selector context ${set.selectorContextId}`,
+          `waveformSets.${index}.selectorContextId`,
+        ),
+      );
+    }
+
+    if (set.storageModel !== set.waveform.storageModel) {
+      diagnostics.push(
+        error(
+          "project.storageModelMismatch",
+          `waveform set ${set.id} storage model ${set.storageModel} does not match waveform ${set.waveform.storageModel}`,
+          `waveformSets.${index}.storageModel`,
+        ),
+      );
+    }
+
+    diagnostics.push(...validateWaveformWithProfile(set.waveform, profile));
+  });
+
+  const rawArtifactIds = new Set<string>();
+  project.rawArtifacts.forEach((artifact, index) => {
+    if (rawArtifactIds.has(artifact.id)) {
+      diagnostics.push(
+        error(
+          "project.duplicateRawArtifactId",
+          `duplicate raw artifact id: ${artifact.id}`,
+          `rawArtifacts.${index}.id`,
+        ),
+      );
+    }
+    rawArtifactIds.add(artifact.id);
+    diagnostics.push(...validateRawArtifactWithProfile(artifact, profile));
+  });
 
   return diagnostics;
 };

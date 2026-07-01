@@ -10,10 +10,11 @@ import {
   ssdBwrTargetColorContext,
   uc8179Profile,
 } from "./profiles.js";
-import type { SelectorContext, WaveformIR } from "./schema.js";
+import type { EpdLutProject, SelectorContext, WaveformIR } from "./schema.js";
 import {
   assertNoErrors,
   validateControllerProfile,
+  validateProjectWithProfile,
   validateSelectorContext,
   validateWaveformWithProfile,
 } from "./validators.js";
@@ -200,6 +201,51 @@ assert(
     ssd1677Profile,
   ).some((diagnostic) => diagnostic.code === "waveform.trackPaletteMismatch"),
   "waveform validator catches track palette mismatches",
+);
+
+const project: EpdLutProject = {
+  schemaVersion: 1,
+  profileId: ssd1677Profile.id,
+  selectorContexts: [],
+  waveformSets: [
+    {
+      id: "minimal-ssd1677-set",
+      displayName: "Minimal SSD1677 set",
+      selectorContextId: ssdBwrTargetColorContext.id,
+      storageModel: waveform.storageModel,
+      waveform,
+    },
+  ],
+  rawArtifacts: [],
+};
+
+assertNoErrors(validateProjectWithProfile(project, ssd1677Profile));
+const firstProjectSet = project.waveformSets[0];
+assert(firstProjectSet !== undefined, "project has a waveform set");
+assert(
+  validateProjectWithProfile(
+    {
+      ...project,
+      profileId: "other-profile",
+    },
+    ssd1677Profile,
+  ).some((diagnostic) => diagnostic.code === "project.profileMismatch"),
+  "project validator catches profile mismatch",
+);
+assert(
+  validateProjectWithProfile(
+    {
+      ...project,
+      waveformSets: [
+        {
+          ...firstProjectSet,
+          selectorContextId: "missing-selector",
+        },
+      ],
+    },
+    ssd1677Profile,
+  ).some((diagnostic) => diagnostic.code === "project.unknownSelectorContext"),
+  "project validator catches unknown selector references",
 );
 
 assertNoErrors(
