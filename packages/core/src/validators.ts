@@ -1,5 +1,6 @@
 import type {
   ControllerProfile,
+  PayloadLayout,
   RawArtifact,
   RawByteLayout,
   SelectorContext,
@@ -126,7 +127,7 @@ const validateRawByteLayoutShape = (
 export const findPayloadLayout = (
   profile: ControllerProfile,
   layoutId: string,
-): RawByteLayout | undefined =>
+): PayloadLayout | undefined =>
   profile.payloadLayouts?.find((layout) => layout.id === layoutId);
 
 const rawByteLayoutForArtifact = (

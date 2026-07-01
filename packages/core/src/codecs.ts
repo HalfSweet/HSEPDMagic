@@ -7,10 +7,15 @@ import type {
   CodecDecodeResult,
   CodecTrace,
   ControllerProfile,
+  EncodedNumber,
+  LevelRef,
+  PayloadLayout,
   PayloadKind,
   RawByteLayout,
   RawArtifact,
   RawArtifactKind,
+  UcState,
+  WaveformIR,
 } from "./schema.js";
 
 export const normalizeBytes = (bytes: Iterable<number>): number[] =>
@@ -150,6 +155,140 @@ const rawByteLayoutForDecode = (
     : undefined;
 };
 
+const encodedByte = (raw: number): EncodedNumber => ({
+  raw,
+  semantic: raw,
+  special: "none",
+});
+
+const levelRefByRawCode = (
+  profile: ControllerProfile,
+  paletteId: string,
+  rawCode: number,
+): LevelRef => {
+  const palette = profile.levelPalettes.find(
+    (candidate) => candidate.id === paletteId,
+  );
+  const level = palette?.levels.find(
+    (candidate) => candidate.rawCode === rawCode,
+  );
+
+  if (!level) {
+    throw new Error(
+      `profile ${profile.id} lacks level ${rawCode} in ${paletteId}`,
+    );
+  }
+
+  return level;
+};
+
+const decodeUcLevelSelection = (
+  profile: ControllerProfile,
+  paletteId: string,
+  packed: number,
+): readonly LevelRef[] =>
+  [6, 4, 2, 0].map((shift) =>
+    levelRefByRawCode(profile, paletteId, (packed >> shift) & 0b11),
+  );
+
+const ucLayoutStateCount = (layout: PayloadLayout): number | undefined => {
+  if (layout.payloadLength === undefined || layout.payloadLength % 6 !== 0) {
+    return undefined;
+  }
+
+  return layout.payloadLength / 6;
+};
+
+const decodeUcStateTableWaveform = (
+  artifact: RawArtifact,
+  profile: ControllerProfile,
+  layout: PayloadLayout,
+): WaveformIR | undefined => {
+  if (
+    !profile.storageModels.includes("ucPerTrackStateTable") ||
+    !layout.trackId
+  ) {
+    return undefined;
+  }
+
+  const stateCount = ucLayoutStateCount(layout);
+  const track = profile.trackDefinitions.find(
+    (candidate) => candidate.id === layout.trackId,
+  );
+
+  if (stateCount === undefined || !track) {
+    return undefined;
+  }
+
+  const states: UcState[] = Array.from({ length: stateCount }, (_, index) => {
+    const offset = index * 6;
+    const levelByte = artifact.bytes[offset];
+    const frame0 = artifact.bytes[offset + 1];
+    const frame1 = artifact.bytes[offset + 2];
+    const frame2 = artifact.bytes[offset + 3];
+    const frame3 = artifact.bytes[offset + 4];
+    const repeat = artifact.bytes[offset + 5];
+
+    if (
+      levelByte === undefined ||
+      frame0 === undefined ||
+      frame1 === undefined ||
+      frame2 === undefined ||
+      frame3 === undefined ||
+      repeat === undefined
+    ) {
+      throw new Error(`payload ${artifact.id} is shorter than ${layout.id}`);
+    }
+
+    return {
+      index,
+      levelSelection: decodeUcLevelSelection(
+        profile,
+        track.paletteId,
+        levelByte,
+      ),
+      frames: [
+        encodedByte(frame0),
+        encodedByte(frame1),
+        encodedByte(frame2),
+        encodedByte(frame3),
+      ],
+      repeat: encodedByte(repeat),
+    };
+  });
+
+  return {
+    id: `${artifact.id}.waveform`,
+    storageModel: "ucPerTrackStateTable",
+    tracks: [
+      {
+        id: track.id,
+        rawName: track.rawName,
+        role: track.role,
+        levelPaletteId: track.paletteId,
+        states,
+      },
+    ],
+    levelPalettes: profile.levelPalettes,
+    rawBindings: { [track.id]: artifact.id },
+  };
+};
+
+const decodeWaveform = (
+  artifact: RawArtifact,
+  profile: ControllerProfile,
+): WaveformIR | undefined => {
+  const layout = artifact.layoutId
+    ? findPayloadLayout(profile, artifact.layoutId)
+    : undefined;
+
+  if (!layout) {
+    return undefined;
+  }
+
+  return decodeUcStateTableWaveform(artifact, profile, layout);
+};
+
 export const decodeRawPayload = (
   id: string,
   profile: ControllerProfile,
@@ -168,11 +307,17 @@ export const decodeRawPayload = (
     bytes: normalized,
     ...(layout?.byteRanges ? { byteRanges: layout.byteRanges } : {}),
   };
+  const diagnostics = validateRawArtifactWithProfile(rawArtifact, profile);
+  const hasErrors = diagnostics.some(
+    (diagnostic) => diagnostic.severity === "error",
+  );
+  const waveform = hasErrors ? undefined : decodeWaveform(rawArtifact, profile);
 
   return {
+    ...(waveform ? { waveform } : {}),
     rawArtifact,
     traces: traceRawBytes(layout, normalized),
-    diagnostics: validateRawArtifactWithProfile(rawArtifact, profile),
+    diagnostics,
   };
 };
 
@@ -183,4 +328,100 @@ export const encodeRawPayload = (
   assertNoErrors(validateRawArtifactWithProfile(artifact, profile));
 
   return bytesFromRawArtifact(artifact);
+};
+
+const packUcLevelSelection = (levels: readonly LevelRef[]): number => {
+  if (levels.length !== 4) {
+    throw new Error(`UC state levelSelection must contain 4 levels`);
+  }
+
+  return levels.reduce((packed, level, index) => {
+    if (
+      !Number.isInteger(level.rawCode) ||
+      level.rawCode < 0 ||
+      level.rawCode > 3
+    ) {
+      throw new Error(`UC level raw code must be 0..3: ${level.rawCode}`);
+    }
+
+    return packed | (level.rawCode << (6 - index * 2));
+  }, 0);
+};
+
+const encodeUcStateTablePayload = (
+  id: string,
+  waveform: WaveformIR,
+  profile: ControllerProfile,
+  layout: PayloadLayout,
+): RawArtifact => {
+  if (waveform.storageModel !== "ucPerTrackStateTable" || !layout.trackId) {
+    throw new Error(
+      `layout ${layout.id} cannot encode ${waveform.storageModel}`,
+    );
+  }
+
+  const track = waveform.tracks.find(
+    (candidate) => candidate.id === layout.trackId,
+  );
+  const stateCount = ucLayoutStateCount(layout);
+
+  if (!track?.states || stateCount === undefined) {
+    throw new Error(`waveform lacks state table for ${layout.trackId}`);
+  }
+
+  if (track.states.length !== stateCount) {
+    throw new Error(
+      `track ${track.id} has ${track.states.length} states, expected ${stateCount}`,
+    );
+  }
+
+  const bytes: number[] = [];
+
+  track.states.forEach((state, index) => {
+    if (state.index !== index) {
+      throw new Error(`state index ${state.index} does not match ${index}`);
+    }
+
+    if (state.frames.length !== 4) {
+      throw new Error(`UC state ${index} must contain 4 frame fields`);
+    }
+
+    bytes.push(
+      packUcLevelSelection(state.levelSelection),
+      ...state.frames.map((frame) => frame.raw),
+      state.repeat.raw,
+    );
+  });
+
+  const rawArtifact: RawArtifact = {
+    id,
+    kind: artifactKindForPayload(layout.payloadKind),
+    profileId: profile.id,
+    layoutId: layout.id,
+    payloadKind: layout.payloadKind,
+    bytes: normalizeBytes(bytes),
+    ...(layout.byteRanges ? { byteRanges: layout.byteRanges } : {}),
+  };
+
+  assertNoErrors(validateRawArtifactWithProfile(rawArtifact, profile));
+
+  return rawArtifact;
+};
+
+export const encodeWaveformPayload = (
+  id: string,
+  waveform: WaveformIR,
+  profile: ControllerProfile,
+  layoutId: string,
+): RawArtifact => {
+  const layout = findPayloadLayout(profile, layoutId);
+
+  if (!layout) {
+    throw new Error(
+      `profile ${profile.id} does not define payload layout ${layoutId}`,
+    );
+  }
+
+  // ponytail: only UC state tables are codegen-ready; add SSD shared timing after its VS/TP/RP bit tables are verified.
+  return encodeUcStateTablePayload(id, waveform, profile, layout);
 };

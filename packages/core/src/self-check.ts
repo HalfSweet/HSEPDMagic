@@ -1,6 +1,7 @@
 import {
   decodeRawPayload,
   encodeRawPayload,
+  encodeWaveformPayload,
   formatCArray,
   parseCArray,
 } from "./codecs.js";
@@ -17,7 +18,10 @@ import {
   validateWaveformWithProfile,
 } from "./validators.js";
 
-const assert = (condition: boolean, message: string): void => {
+const assert: (condition: boolean, message: string) => asserts condition = (
+  condition,
+  message,
+) => {
   if (!condition) {
     throw new Error(message);
   }
@@ -105,10 +109,18 @@ assertNoErrors(
   ).diagnostics,
 );
 
+const uc8179KwBytes = Array.from({ length: 10 }, (_, state) => [
+  0b00011011,
+  state + 1,
+  state + 2,
+  state + 3,
+  state + 4,
+  state + 5,
+]).flat();
 const uc8179KwPayload = decodeRawPayload(
   "uc8179-lutkw",
   uc8179Profile,
-  Array(60).fill(0),
+  uc8179KwBytes,
   "registerPayload",
   "uc8179.lutkw",
 );
@@ -118,6 +130,36 @@ assert(
   uc8179KwPayload.traces.length === 60,
   "UC8179 payload decoder emits one trace per byte",
 );
+
+const uc8179KwWaveform = uc8179KwPayload.waveform;
+assert(uc8179KwWaveform !== undefined, "UC8179 decoder emits waveform IR");
+const uc8179KwTrack = uc8179KwWaveform.tracks[0];
+assert(uc8179KwTrack !== undefined, "UC8179 waveform has a track");
+const uc8179KwState = uc8179KwTrack.states?.[0];
+assert(uc8179KwState !== undefined, "UC8179 waveform has states");
+assert(
+  uc8179KwState.levelSelection.map((level) => level.rawCode).join(",") ===
+    "0,1,2,3",
+  "UC8179 decoder unpacks level selection bit pairs",
+);
+assert(
+  uc8179KwState.frames.map((frame) => frame.raw).join(",") === "1,2,3,4",
+  "UC8179 decoder maps frame bytes",
+);
+assert(uc8179KwState.repeat.raw === 5, "UC8179 decoder maps repeat byte");
+assert(
+  encodeRawPayload(
+    encodeWaveformPayload(
+      "uc8179-lutkw-roundtrip",
+      uc8179KwWaveform,
+      uc8179Profile,
+      "uc8179.lutkw",
+    ),
+    uc8179Profile,
+  ).join(",") === uc8179KwBytes.join(","),
+  "UC8179 waveform encoder round-trips state table payload",
+);
+
 assert(
   decodeRawPayload(
     "uc8179-lutkw-too-long",
