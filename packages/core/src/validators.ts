@@ -552,6 +552,19 @@ export const validateControllerProfile = (
       ),
     );
   }
+  const storageModels = new Set<string>();
+  profile.storageModels.forEach((storageModel, index) => {
+    if (storageModels.has(storageModel)) {
+      diagnostics.push(
+        error(
+          "profile.duplicateStorageModel",
+          `duplicate storage model: ${storageModel}`,
+          `storageModels.${index}`,
+        ),
+      );
+    }
+    storageModels.add(storageModel);
+  });
 
   if (profile.payloadKinds.length === 0) {
     diagnostics.push(
@@ -562,6 +575,19 @@ export const validateControllerProfile = (
       ),
     );
   }
+  const payloadKinds = new Set<string>();
+  profile.payloadKinds.forEach((payloadKind, index) => {
+    if (payloadKinds.has(payloadKind)) {
+      diagnostics.push(
+        error(
+          "profile.duplicatePayloadKind",
+          `duplicate payload kind: ${payloadKind}`,
+          `payloadKinds.${index}`,
+        ),
+      );
+    }
+    payloadKinds.add(payloadKind);
+  });
 
   profile.trackDefinitions.forEach((track, index) => {
     if (trackIds.has(track.id)) {

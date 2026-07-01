@@ -66,6 +66,20 @@ assert(
 assertNoErrors(validateSelectorContext(ssdBwrTargetColorContext));
 assertNoErrors(validateControllerProfile(ssd1677Profile));
 assertNoErrors(validateControllerProfile(uc8179Profile));
+assert(
+  validateControllerProfile({
+    ...ssd1677Profile,
+    storageModels: ["ssdSharedTiming", "ssdSharedTiming"],
+  }).some((diagnostic) => diagnostic.code === "profile.duplicateStorageModel"),
+  "profile validator catches duplicate storage models",
+);
+assert(
+  validateControllerProfile({
+    ...ssd1677Profile,
+    payloadKinds: ["rawBytes", "rawBytes"],
+  }).some((diagnostic) => diagnostic.code === "profile.duplicatePayloadKind"),
+  "profile validator catches duplicate payload kinds",
+);
 
 const brokenContext: SelectorContext = {
   ...ssdBwrTargetColorContext,
