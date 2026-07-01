@@ -385,6 +385,18 @@ export const validateWaveformWithProfile = (
       ),
     );
   }
+  if (
+    waveform.storageModel !== "ssdSharedTiming" &&
+    waveform.sharedTiming !== undefined
+  ) {
+    diagnostics.push(
+      error(
+        "waveform.unexpectedSharedTiming",
+        `${waveform.storageModel} waveforms must not contain shared timing`,
+        "sharedTiming",
+      ),
+    );
+  }
 
   const waveformTrackIds = new Set<string>();
   waveform.tracks.forEach((track, index) => {
@@ -455,6 +467,18 @@ export const validateWaveformWithProfile = (
       );
     }
 
+    if (
+      waveform.storageModel !== "ssdSharedTiming" &&
+      track.phaseLevels !== undefined
+    ) {
+      diagnostics.push(
+        error(
+          "waveform.unexpectedPhaseLevels",
+          `${waveform.storageModel} tracks must not contain phase levels`,
+          `tracks.${index}.phaseLevels`,
+        ),
+      );
+    }
     track.phaseLevels?.forEach((level, levelIndex) => {
       diagnostics.push(
         ...validateLevelRef(
@@ -466,6 +490,18 @@ export const validateWaveformWithProfile = (
       );
     });
 
+    if (
+      waveform.storageModel !== "ucPerTrackStateTable" &&
+      track.states !== undefined
+    ) {
+      diagnostics.push(
+        error(
+          "waveform.unexpectedTrackStates",
+          `${waveform.storageModel} tracks must not contain UC states`,
+          `tracks.${index}.states`,
+        ),
+      );
+    }
     track.states?.forEach((state, stateIndex) => {
       if (state.index !== stateIndex) {
         diagnostics.push(

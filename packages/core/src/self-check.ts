@@ -249,6 +249,16 @@ assert(
   ),
   "waveform validator catches out-of-range SSD timing fields",
 );
+assert(
+  validateWaveformWithProfile(
+    {
+      ...waveform,
+      tracks: [{ ...firstWaveformTrack, states: [] }],
+    },
+    ssd1677Profile,
+  ).some((diagnostic) => diagnostic.code === "waveform.unexpectedTrackStates"),
+  "waveform validator rejects UC state fields on SSD waveforms",
+);
 
 const project: EpdLutProject = {
   schemaVersion: 1,
@@ -420,6 +430,29 @@ assert(
   "UC8179 decoder maps frame bytes",
 );
 assert(uc8179KwState.repeat.raw === 5, "UC8179 decoder maps repeat byte");
+assert(
+  validateWaveformWithProfile(
+    {
+      ...uc8179KwWaveform,
+      sharedTiming: [
+        { index: 0, repeat: { raw: 0, special: "none" }, phases: [] },
+      ],
+      tracks: [{ ...uc8179KwTrack, phaseLevels: [uc8179KwLevel] }],
+    },
+    uc8179Profile,
+  ).some((diagnostic) => diagnostic.code === "waveform.unexpectedSharedTiming"),
+  "waveform validator rejects SSD timing fields on UC waveforms",
+);
+assert(
+  validateWaveformWithProfile(
+    {
+      ...uc8179KwWaveform,
+      tracks: [{ ...uc8179KwTrack, phaseLevels: [uc8179KwLevel] }],
+    },
+    uc8179Profile,
+  ).some((diagnostic) => diagnostic.code === "waveform.unexpectedPhaseLevels"),
+  "waveform validator rejects SSD phase fields on UC tracks",
+);
 assert(
   encodeRawPayload(
     encodeWaveformPayload(
