@@ -933,6 +933,46 @@ export const validateRawArtifactWithProfile = (
     }
   });
 
+  const artifactRangeLabels = new Set<string>();
+  artifact.byteRanges?.forEach((range, index) => {
+    if (artifactRangeLabels.has(range.label)) {
+      diagnostics.push(
+        error(
+          "codec.duplicateByteRangeLabel",
+          `duplicate byte range label: ${range.label}`,
+          `byteRanges.${index}.label`,
+        ),
+      );
+    }
+    artifactRangeLabels.add(range.label);
+
+    if (
+      !Number.isInteger(range.offset) ||
+      !Number.isInteger(range.length) ||
+      range.offset < 0 ||
+      range.length < 0
+    ) {
+      diagnostics.push(
+        error(
+          "codec.invalidByteRange",
+          `byte range ${range.label} must use non-negative integer offset and length`,
+          `byteRanges.${index}`,
+        ),
+      );
+      return;
+    }
+
+    if (range.offset + range.length > artifact.bytes.length) {
+      diagnostics.push(
+        error(
+          "codec.byteRangeOutOfBounds",
+          `byte range ${range.label} exceeds payload length ${artifact.bytes.length}`,
+          `byteRanges.${index}`,
+        ),
+      );
+    }
+  });
+
   const explicitLayout = artifact.layoutId
     ? findPayloadLayout(profile, artifact.layoutId)
     : undefined;

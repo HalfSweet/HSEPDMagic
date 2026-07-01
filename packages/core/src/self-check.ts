@@ -15,6 +15,7 @@ import {
   assertNoErrors,
   validateControllerProfile,
   validateProjectWithProfile,
+  validateRawArtifactWithProfile,
   validateSelectorContext,
   validateWaveformWithProfile,
 } from "./validators.js";
@@ -692,6 +693,29 @@ assert(decoded.traces.length === 3, "raw payload decoder emits byte traces");
 assert(
   encodeRawPayload(decoded.rawArtifact, layoutProfile).join(",") === "1,15,2",
   "raw payload encoder round-trips decoded bytes",
+);
+assert(
+  validateRawArtifactWithProfile(
+    {
+      ...decoded.rawArtifact,
+      byteRanges: [
+        { label: "demo", offset: 0, length: 1 },
+        { label: "demo", offset: 1, length: 1 },
+      ],
+    },
+    layoutProfile,
+  ).some((diagnostic) => diagnostic.code === "codec.duplicateByteRangeLabel"),
+  "raw artifact validator catches duplicate byte range labels",
+);
+assert(
+  validateRawArtifactWithProfile(
+    {
+      ...decoded.rawArtifact,
+      byteRanges: [{ label: "tooLong", offset: 2, length: 2 }],
+    },
+    layoutProfile,
+  ).some((diagnostic) => diagnostic.code === "codec.byteRangeOutOfBounds"),
+  "raw artifact validator catches byte ranges outside payloads",
 );
 assert(
   decodeRawPayload(
