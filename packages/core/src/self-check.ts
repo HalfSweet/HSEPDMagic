@@ -521,6 +521,28 @@ assert(
   validateProjectWithProfile(
     {
       ...project,
+      selectorContexts: [
+        {
+          ...ssdBwrTargetColorContext,
+          id: "local-target-color",
+          trackBindings: [
+            {
+              ...firstSelectorBinding,
+              rawTrackName: "wrong.raw.track",
+            },
+            ...ssdBwrTargetColorContext.trackBindings.slice(1),
+          ],
+        },
+      ],
+    },
+    ssd1677Profile,
+  ).some((diagnostic) => diagnostic.code === "project.bindingRawNameMismatch"),
+  "project validator catches selector binding raw name mismatches",
+);
+assert(
+  validateProjectWithProfile(
+    {
+      ...project,
       waveformSets: [
         {
           ...firstProjectSet,

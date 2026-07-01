@@ -523,6 +523,51 @@ export const validateSelectorContext = (
   return diagnostics;
 };
 
+const validateSelectorBindingsWithProfile = (
+  context: SelectorContext,
+  profile: ControllerProfile,
+  path: string,
+  codeScope: "profile" | "project",
+): ValidationDiagnostic[] => {
+  const diagnostics: ValidationDiagnostic[] = [];
+  const profileTracks = new Map(
+    profile.trackDefinitions.map((track) => [track.id, track]),
+  );
+
+  context.trackBindings.forEach((binding, bindingIndex) => {
+    const bindingTrack = profileTracks.get(binding.trackId);
+    if (!bindingTrack) {
+      diagnostics.push(
+        error(
+          `${codeScope}.unknownBindingTrack`,
+          `selector binding references unknown track: ${binding.trackId}`,
+          `${path}.trackBindings.${bindingIndex}.trackId`,
+        ),
+      );
+    } else if (binding.rawTrackName !== bindingTrack.rawName) {
+      diagnostics.push(
+        error(
+          `${codeScope}.bindingRawNameMismatch`,
+          `selector binding ${binding.classId} raw name ${binding.rawTrackName} does not match profile raw name ${bindingTrack.rawName}`,
+          `${path}.trackBindings.${bindingIndex}.rawTrackName`,
+        ),
+      );
+    }
+
+    if (binding.aliasOf && !profileTracks.has(binding.aliasOf)) {
+      diagnostics.push(
+        error(
+          `${codeScope}.unknownAliasTrack`,
+          `selector binding aliases unknown track: ${binding.aliasOf}`,
+          `${path}.trackBindings.${bindingIndex}.aliasOf`,
+        ),
+      );
+    }
+  });
+
+  return diagnostics;
+};
+
 export const validateWaveformWithProfile = (
   waveform: WaveformIR,
   profile: ControllerProfile,
@@ -794,9 +839,6 @@ export const validateControllerProfile = (
 ): ValidationDiagnostic[] => {
   const diagnostics: ValidationDiagnostic[] = [];
   const trackIds = new Set<string>();
-  const profileTracks = new Map(
-    profile.trackDefinitions.map((track) => [track.id, track]),
-  );
   const paletteIds = new Set(
     profile.levelPalettes.map((palette) => palette.id),
   );
@@ -998,37 +1040,14 @@ export const validateControllerProfile = (
     selectorContextIds.add(context.id);
 
     diagnostics.push(...validateSelectorContext(context));
-
-    context.trackBindings.forEach((binding, bindingIndex) => {
-      const bindingTrack = profileTracks.get(binding.trackId);
-      if (!bindingTrack) {
-        diagnostics.push(
-          error(
-            "profile.unknownBindingTrack",
-            `selector binding references unknown track: ${binding.trackId}`,
-            `selectorContexts.${contextIndex}.trackBindings.${bindingIndex}.trackId`,
-          ),
-        );
-      } else if (binding.rawTrackName !== bindingTrack.rawName) {
-        diagnostics.push(
-          error(
-            "profile.bindingRawNameMismatch",
-            `selector binding ${binding.classId} raw name ${binding.rawTrackName} does not match profile raw name ${bindingTrack.rawName}`,
-            `selectorContexts.${contextIndex}.trackBindings.${bindingIndex}.rawTrackName`,
-          ),
-        );
-      }
-
-      if (binding.aliasOf && !trackIds.has(binding.aliasOf)) {
-        diagnostics.push(
-          error(
-            "profile.unknownAliasTrack",
-            `selector binding aliases unknown track: ${binding.aliasOf}`,
-            `selectorContexts.${contextIndex}.trackBindings.${bindingIndex}.aliasOf`,
-          ),
-        );
-      }
-    });
+    diagnostics.push(
+      ...validateSelectorBindingsWithProfile(
+        context,
+        profile,
+        `selectorContexts.${contextIndex}`,
+        "profile",
+      ),
+    );
   });
 
   if (profile.rawByteLayout) {
@@ -1360,6 +1379,14 @@ export const validateProjectWithProfile = (
     }
     selectorContextIds.add(context.id);
     diagnostics.push(...validateSelectorContext(context));
+    diagnostics.push(
+      ...validateSelectorBindingsWithProfile(
+        context,
+        profile,
+        `selectorContexts.${index}`,
+        "project",
+      ),
+    );
   });
 
   const rawArtifactsById = new Map(
