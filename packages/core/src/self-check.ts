@@ -316,6 +316,25 @@ assert(
   validateWaveformWithProfile(
     {
       ...waveform,
+      sharedTiming: [
+        {
+          index: 0,
+          repeat: {
+            raw: 1,
+            special: "bogus" as unknown as "none",
+          },
+          phases: [],
+        },
+      ],
+    },
+    ssd1677Profile,
+  ).some((diagnostic) => diagnostic.code === "waveform.invalidEncodedSpecial"),
+  "waveform validator catches invalid encoded special values",
+);
+assert(
+  validateWaveformWithProfile(
+    {
+      ...waveform,
       tracks: [{ ...firstWaveformTrack, states: [] }],
     },
     ssd1677Profile,

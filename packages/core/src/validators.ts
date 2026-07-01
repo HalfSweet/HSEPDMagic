@@ -29,21 +29,42 @@ const allBitKeys = (width: number): string[] =>
     value.toString(2).padStart(width, "0"),
   );
 
+const encodedSpecials = new Set([
+  "none",
+  "skip",
+  "repeatOne",
+  "stop",
+  "reserved",
+  "profileDefined",
+]);
+
 const validateEncodedByte = (
   value: EncodedNumber,
   path: string,
 ): ValidationDiagnostic[] => {
+  const diagnostics: ValidationDiagnostic[] = [];
+
   if (!Number.isInteger(value.raw) || value.raw < 0 || value.raw > 0xff) {
-    return [
+    diagnostics.push(
       error(
         "waveform.invalidEncodedByte",
         `encoded byte raw value must be 0..255: ${value.raw}`,
         `${path}.raw`,
       ),
-    ];
+    );
   }
 
-  return [];
+  if (!encodedSpecials.has(value.special)) {
+    diagnostics.push(
+      error(
+        "waveform.invalidEncodedSpecial",
+        `encoded special value is not supported: ${value.special}`,
+        `${path}.special`,
+      ),
+    );
+  }
+
+  return diagnostics;
 };
 
 const validateLevelRef = (
