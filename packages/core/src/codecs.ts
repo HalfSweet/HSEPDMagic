@@ -1,4 +1,15 @@
-import type { RawArtifact } from "./schema.js";
+import {
+  assertNoErrors,
+  validateRawArtifactWithProfile,
+} from "./validators.js";
+import type {
+  CodecDecodeResult,
+  CodecTrace,
+  ControllerProfile,
+  PayloadKind,
+  RawArtifact,
+  RawArtifactKind,
+} from "./schema.js";
 
 export const normalizeBytes = (bytes: Iterable<number>): number[] =>
   Array.from(bytes, (byte) => {
@@ -34,14 +45,17 @@ export const parseCArray = (source: string): number[] => {
     open >= 0 && close > open
       ? withoutComments.slice(open + 1, close)
       : withoutComments;
-  const tokens = body.match(/0x[\da-f]+|\b\d+\b/gi) ?? [];
+  const tokens = body.match(/[+-]?0x[\da-f]+|[+-]?\d+/gi) ?? [];
 
   return normalizeBytes(
-    tokens.map((token) =>
-      token.toLowerCase().startsWith("0x")
-        ? Number.parseInt(token.slice(2), 16)
-        : Number.parseInt(token, 10),
-    ),
+    tokens.map((token) => {
+      const sign = token.startsWith("-") ? -1 : 1;
+      const unsigned = token.replace(/^[+-]/, "");
+
+      return unsigned.toLowerCase().startsWith("0x")
+        ? sign * Number.parseInt(unsigned.slice(2), 16)
+        : sign * Number.parseInt(unsigned, 10);
+    }),
   );
 };
 
@@ -69,4 +83,84 @@ export const formatCArray = (
   const body = rows.map((row) => `  ${row}`).join(",\n");
 
   return `const unsigned char ${name}[${normalized.length}] = {\n${body}\n};\n`;
+};
+
+const artifactKindForPayload = (payloadKind: PayloadKind): RawArtifactKind => {
+  if (payloadKind === "cArray") {
+    return "cArray";
+  }
+
+  if (payloadKind === "registerPayload") {
+    return "registerPayload";
+  }
+
+  return "binaryBlob";
+};
+
+const traceRawBytes = (
+  profile: ControllerProfile,
+  bytes: readonly number[],
+): CodecTrace[] => {
+  const ranges = profile.rawByteLayout?.byteRanges ?? [];
+
+  if (ranges.length === 0) {
+    return bytes.map((_, byteOffset) => ({
+      path: `bytes.${byteOffset}`,
+      byteOffset,
+    }));
+  }
+
+  return bytes.map((_, byteOffset) => {
+    const range = ranges.find(
+      (candidate) =>
+        byteOffset >= candidate.offset &&
+        byteOffset < candidate.offset + candidate.length,
+    );
+
+    if (range) {
+      return {
+        path: `${range.label}.${byteOffset - range.offset}`,
+        byteOffset,
+      };
+    }
+
+    return {
+      path: `bytes.${byteOffset}`,
+      byteOffset,
+    };
+  });
+};
+
+export const decodeRawPayload = (
+  id: string,
+  profile: ControllerProfile,
+  bytes: Iterable<number>,
+  payloadKind: PayloadKind = "registerPayload",
+): CodecDecodeResult => {
+  const normalized = normalizeBytes(bytes);
+  const rawArtifact: RawArtifact = {
+    id,
+    kind: artifactKindForPayload(payloadKind),
+    profileId: profile.id,
+    payloadKind,
+    bytes: normalized,
+    ...(profile.rawByteLayout?.byteRanges
+      ? { byteRanges: profile.rawByteLayout.byteRanges }
+      : {}),
+  };
+
+  return {
+    rawArtifact,
+    traces: traceRawBytes(profile, normalized),
+    diagnostics: validateRawArtifactWithProfile(rawArtifact, profile),
+  };
+};
+
+export const encodeRawPayload = (
+  artifact: RawArtifact,
+  profile: ControllerProfile,
+): Uint8Array => {
+  assertNoErrors(validateRawArtifactWithProfile(artifact, profile));
+
+  return bytesFromRawArtifact(artifact);
 };
