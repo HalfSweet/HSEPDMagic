@@ -251,6 +251,18 @@ assert(
 );
 assert(
   decodeRawPayload(
+    "uc8179-lutkw-wrong-kind",
+    uc8179Profile,
+    uc8179KwBytes,
+    "rawBytes",
+    "uc8179.lutkw",
+  ).diagnostics.some(
+    (diagnostic) => diagnostic.code === "codec.payloadLayoutKindMismatch",
+  ),
+  "payload validator catches layout kind mismatch",
+);
+assert(
+  decodeRawPayload(
     "uc8179-ambiguous",
     uc8179Profile,
     Array(60).fill(0),

@@ -647,12 +647,26 @@ export const validateRawArtifactWithProfile = (
     }
   });
 
-  if (artifact.layoutId && !findPayloadLayout(profile, artifact.layoutId)) {
+  const explicitLayout = artifact.layoutId
+    ? findPayloadLayout(profile, artifact.layoutId)
+    : undefined;
+
+  if (artifact.layoutId && !explicitLayout) {
     diagnostics.push(
       error(
         "codec.unknownPayloadLayout",
         `profile ${profile.id} does not define payload layout ${artifact.layoutId}`,
         "layoutId",
+      ),
+    );
+  }
+
+  if (explicitLayout && explicitLayout.payloadKind !== artifact.payloadKind) {
+    diagnostics.push(
+      error(
+        "codec.payloadLayoutKindMismatch",
+        `payload layout ${explicitLayout.id} expects ${explicitLayout.payloadKind}, got ${artifact.payloadKind}`,
+        "payloadKind",
       ),
     );
   }
