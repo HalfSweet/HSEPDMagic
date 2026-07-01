@@ -110,6 +110,16 @@ assert(
   ).some((diagnostic) => diagnostic.code === "waveform.unknownTrack"),
   "waveform validator catches unknown tracks",
 );
+assert(
+  validateWaveformWithProfile(
+    {
+      ...waveform,
+      tracks: [firstWaveformTrack, firstWaveformTrack],
+    },
+    ssd1677Profile,
+  ).some((diagnostic) => diagnostic.code === "waveform.duplicateTrackId"),
+  "waveform validator catches duplicate tracks",
+);
 
 assertNoErrors(
   decodeRawPayload(

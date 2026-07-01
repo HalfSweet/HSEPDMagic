@@ -321,9 +321,21 @@ export const validateWaveformWithProfile = (
     );
   }
 
+  const waveformTrackIds = new Set<string>();
   waveform.tracks.forEach((track, index) => {
     const definition = profileTracks.get(track.id);
     const palette = palettes.get(track.levelPaletteId);
+
+    if (waveformTrackIds.has(track.id)) {
+      diagnostics.push(
+        error(
+          "waveform.duplicateTrackId",
+          `duplicate waveform track id: ${track.id}`,
+          `tracks.${index}.id`,
+        ),
+      );
+    }
+    waveformTrackIds.add(track.id);
 
     if (!definition) {
       diagnostics.push(
