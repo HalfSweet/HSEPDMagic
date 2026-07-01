@@ -168,6 +168,17 @@ const validateRawByteLayoutShape = (
             `${path}.reservedMaskByOffset.${offsetText}`,
           ),
         );
+      } else if (
+        layout.payloadLength !== undefined &&
+        offset >= layout.payloadLength
+      ) {
+        diagnostics.push(
+          error(
+            "profile.reservedMaskOutOfBounds",
+            `reserved mask points outside payload at byte ${offset}`,
+            `${path}.reservedMaskByOffset.${offsetText}`,
+          ),
+        );
       }
     },
   );

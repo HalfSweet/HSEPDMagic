@@ -161,6 +161,8 @@ const firstSsdPalette = ssd1677Profile.levelPalettes[0];
 assert(firstSsdPalette !== undefined, "SSD1677 profile has a palette");
 const firstSsdLevel = firstSsdPalette.levels[0];
 assert(firstSsdLevel !== undefined, "SSD1677 palette has a level");
+const ssdRawLayout = ssd1677Profile.rawByteLayout;
+assert(ssdRawLayout !== undefined, "SSD1677 profile has a raw layout");
 assert(
   validateControllerProfile({
     ...ssd1677Profile,
@@ -181,6 +183,18 @@ assert(
     ],
   }).some((diagnostic) => diagnostic.code === "profile.duplicateLevelRawCode"),
   "profile validator catches duplicate level raw codes",
+);
+assert(
+  validateControllerProfile({
+    ...ssd1677Profile,
+    rawByteLayout: {
+      ...ssdRawLayout,
+      reservedMaskByOffset: { 105: 0xff },
+    },
+  }).some(
+    (diagnostic) => diagnostic.code === "profile.reservedMaskOutOfBounds",
+  ),
+  "profile validator catches reserved masks outside payloads",
 );
 
 const waveform: WaveformIR = {
