@@ -135,8 +135,13 @@ const uc8179KwWaveform = uc8179KwPayload.waveform;
 assert(uc8179KwWaveform !== undefined, "UC8179 decoder emits waveform IR");
 const uc8179KwTrack = uc8179KwWaveform.tracks[0];
 assert(uc8179KwTrack !== undefined, "UC8179 waveform has a track");
-const uc8179KwState = uc8179KwTrack.states?.[0];
+const uc8179KwStates = uc8179KwTrack.states;
+assert(uc8179KwStates !== undefined, "UC8179 waveform has states");
+const uc8179KwState = uc8179KwStates[0];
 assert(uc8179KwState !== undefined, "UC8179 waveform has states");
+const uc8179KwFrame = uc8179KwState.frames[0];
+assert(uc8179KwFrame !== undefined, "UC8179 waveform has frames");
+assertNoErrors(validateWaveformWithProfile(uc8179KwWaveform, uc8179Profile));
 assert(
   uc8179KwState.levelSelection.map((level) => level.rawCode).join(",") ===
     "0,1,2,3",
@@ -158,6 +163,28 @@ assert(
     uc8179Profile,
   ).join(",") === uc8179KwBytes.join(","),
   "UC8179 waveform encoder round-trips state table payload",
+);
+
+const badUc8179Waveform: WaveformIR = {
+  ...uc8179KwWaveform,
+  tracks: [
+    {
+      ...uc8179KwTrack,
+      states: [
+        {
+          ...uc8179KwState,
+          frames: [{ ...uc8179KwFrame, raw: 256 }],
+        },
+        ...uc8179KwStates.slice(1),
+      ],
+    },
+  ],
+};
+assert(
+  validateWaveformWithProfile(badUc8179Waveform, uc8179Profile).some(
+    (diagnostic) => diagnostic.code === "waveform.invalidEncodedByte",
+  ),
+  "waveform validator catches out-of-range UC frame fields",
 );
 
 assert(

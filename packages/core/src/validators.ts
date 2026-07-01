@@ -1,5 +1,7 @@
 import type {
   ControllerProfile,
+  EncodedNumber,
+  LevelRef,
   PayloadLayout,
   RawArtifact,
   RawByteLayout,
@@ -25,6 +27,54 @@ const allBitKeys = (width: number): string[] =>
   Array.from({ length: 2 ** width }, (_, value) =>
     value.toString(2).padStart(width, "0"),
   );
+
+const validateEncodedByte = (
+  value: EncodedNumber,
+  path: string,
+): ValidationDiagnostic[] => {
+  if (!Number.isInteger(value.raw) || value.raw < 0 || value.raw > 0xff) {
+    return [
+      error(
+        "waveform.invalidEncodedByte",
+        `encoded byte raw value must be 0..255: ${value.raw}`,
+        `${path}.raw`,
+      ),
+    ];
+  }
+
+  return [];
+};
+
+const validateLevelRef = (
+  level: LevelRef,
+  paletteId: string,
+  knownRawCodes: ReadonlySet<number>,
+  path: string,
+): ValidationDiagnostic[] => {
+  const diagnostics: ValidationDiagnostic[] = [];
+
+  if (level.paletteId !== paletteId) {
+    diagnostics.push(
+      error(
+        "waveform.levelPaletteMismatch",
+        `level ${level.displayName} belongs to ${level.paletteId}, expected ${paletteId}`,
+        `${path}.paletteId`,
+      ),
+    );
+  }
+
+  if (!knownRawCodes.has(level.rawCode)) {
+    diagnostics.push(
+      error(
+        "waveform.unknownLevelCode",
+        `palette ${paletteId} does not define raw level ${level.rawCode}`,
+        `${path}.rawCode`,
+      ),
+    );
+  }
+
+  return diagnostics;
+};
 
 const validateRawByteLayoutShape = (
   layout: RawByteLayout,
@@ -296,6 +346,8 @@ export const validateWaveformWithProfile = (
       return;
     }
 
+    const knownRawCodes = new Set(palette.levels.map((level) => level.rawCode));
+
     if (!palette.roles.includes(track.role)) {
       diagnostics.push(
         error(
@@ -305,6 +357,81 @@ export const validateWaveformWithProfile = (
         ),
       );
     }
+
+    track.phaseLevels?.forEach((level, levelIndex) => {
+      diagnostics.push(
+        ...validateLevelRef(
+          level,
+          track.levelPaletteId,
+          knownRawCodes,
+          `tracks.${index}.phaseLevels.${levelIndex}`,
+        ),
+      );
+    });
+
+    track.states?.forEach((state, stateIndex) => {
+      if (state.index !== stateIndex) {
+        diagnostics.push(
+          error(
+            "waveform.stateIndexMismatch",
+            `state index ${state.index} does not match position ${stateIndex}`,
+            `tracks.${index}.states.${stateIndex}.index`,
+          ),
+        );
+      }
+
+      if (
+        waveform.storageModel === "ucPerTrackStateTable" &&
+        state.levelSelection.length !== 4
+      ) {
+        diagnostics.push(
+          error(
+            "waveform.ucLevelSelectionWidth",
+            `UC state ${stateIndex} must contain 4 level selections`,
+            `tracks.${index}.states.${stateIndex}.levelSelection`,
+          ),
+        );
+      }
+
+      state.levelSelection.forEach((level, levelIndex) => {
+        diagnostics.push(
+          ...validateLevelRef(
+            level,
+            track.levelPaletteId,
+            knownRawCodes,
+            `tracks.${index}.states.${stateIndex}.levelSelection.${levelIndex}`,
+          ),
+        );
+      });
+
+      if (
+        waveform.storageModel === "ucPerTrackStateTable" &&
+        state.frames.length !== 4
+      ) {
+        diagnostics.push(
+          error(
+            "waveform.ucFrameFieldCount",
+            `UC state ${stateIndex} must contain 4 frame fields`,
+            `tracks.${index}.states.${stateIndex}.frames`,
+          ),
+        );
+      }
+
+      state.frames.forEach((frame, frameIndex) => {
+        diagnostics.push(
+          ...validateEncodedByte(
+            frame,
+            `tracks.${index}.states.${stateIndex}.frames.${frameIndex}`,
+          ),
+        );
+      });
+      diagnostics.push(
+        ...validateEncodedByte(
+          state.repeat,
+          `tracks.${index}.states.${stateIndex}.repeat`,
+        ),
+      );
+    });
   });
 
   return diagnostics;
