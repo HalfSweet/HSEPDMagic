@@ -795,7 +795,19 @@ export const validateControllerProfile = (
     });
   });
 
+  const selectorContextIds = new Set<string>();
   profile.selectorContexts?.forEach((context, contextIndex) => {
+    if (selectorContextIds.has(context.id)) {
+      diagnostics.push(
+        error(
+          "profile.duplicateSelectorContextId",
+          `duplicate selector context id: ${context.id}`,
+          `selectorContexts.${contextIndex}.id`,
+        ),
+      );
+    }
+    selectorContextIds.add(context.id);
+
     diagnostics.push(...validateSelectorContext(context));
 
     context.trackBindings.forEach((binding, bindingIndex) => {

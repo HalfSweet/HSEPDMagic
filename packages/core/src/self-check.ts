@@ -80,6 +80,15 @@ assert(
   }).some((diagnostic) => diagnostic.code === "profile.duplicatePayloadKind"),
   "profile validator catches duplicate payload kinds",
 );
+assert(
+  validateControllerProfile({
+    ...ssd1677Profile,
+    selectorContexts: [ssdBwrTargetColorContext, ssdBwrTargetColorContext],
+  }).some(
+    (diagnostic) => diagnostic.code === "profile.duplicateSelectorContextId",
+  ),
+  "profile validator catches duplicate selector contexts",
+);
 
 const brokenContext: SelectorContext = {
   ...ssdBwrTargetColorContext,
