@@ -409,14 +409,26 @@ export const validateWaveformWithProfile = (
           `tracks.${index}.id`,
         ),
       );
-    } else if (definition.role !== track.role) {
-      diagnostics.push(
-        error(
-          "waveform.trackRoleMismatch",
-          `track ${track.id} role ${track.role} does not match profile role ${definition.role}`,
-          `tracks.${index}.role`,
-        ),
-      );
+    } else {
+      if (definition.role !== track.role) {
+        diagnostics.push(
+          error(
+            "waveform.trackRoleMismatch",
+            `track ${track.id} role ${track.role} does not match profile role ${definition.role}`,
+            `tracks.${index}.role`,
+          ),
+        );
+      }
+
+      if (definition.paletteId !== track.levelPaletteId) {
+        diagnostics.push(
+          error(
+            "waveform.trackPaletteMismatch",
+            `track ${track.id} palette ${track.levelPaletteId} does not match profile palette ${definition.paletteId}`,
+            `tracks.${index}.levelPaletteId`,
+          ),
+        );
+      }
     }
 
     if (!palette) {

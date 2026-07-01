@@ -177,6 +177,30 @@ assert(
   ).some((diagnostic) => diagnostic.code === "waveform.duplicateTrackId"),
   "waveform validator catches duplicate tracks",
 );
+const customSourcePalette = {
+  ...firstSsdPalette,
+  id: "custom.source",
+  levels: firstSsdPalette.levels.map((level) => ({
+    ...level,
+    paletteId: "custom.source",
+  })),
+};
+assert(
+  validateWaveformWithProfile(
+    {
+      ...waveform,
+      levelPalettes: [...waveform.levelPalettes, customSourcePalette],
+      tracks: [
+        {
+          ...firstWaveformTrack,
+          levelPaletteId: "custom.source",
+        },
+      ],
+    },
+    ssd1677Profile,
+  ).some((diagnostic) => diagnostic.code === "waveform.trackPaletteMismatch"),
+  "waveform validator catches track palette mismatches",
+);
 
 assertNoErrors(
   decodeRawPayload(
