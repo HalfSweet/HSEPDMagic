@@ -139,8 +139,26 @@ const uc8179KwPayload = decodeRawPayload(
 
 assertNoErrors(uc8179KwPayload.diagnostics);
 assert(
-  uc8179KwPayload.traces.length === 60,
-  "UC8179 payload decoder emits one trace per byte",
+  uc8179KwPayload.traces.length === 90,
+  "UC8179 payload decoder emits field traces",
+);
+const firstUcLevelTrace = uc8179KwPayload.traces.find(
+  (trace) => trace.path === "waveform.tracks.0.states.0.levelSelection.0",
+);
+assert(firstUcLevelTrace !== undefined, "UC8179 trace maps level fields");
+assert(
+  firstUcLevelTrace.byteOffset === 0 &&
+    firstUcLevelTrace.bitRange?.join(",") === "6,7",
+  "UC8179 trace maps packed level bit ranges",
+);
+const firstUcRepeatTrace = uc8179KwPayload.traces.find(
+  (trace) => trace.path === "waveform.tracks.0.states.0.repeat",
+);
+assert(firstUcRepeatTrace !== undefined, "UC8179 trace maps repeat fields");
+assert(
+  firstUcRepeatTrace.byteOffset === 5 &&
+    firstUcRepeatTrace.bitRange === undefined,
+  "UC8179 trace maps repeat bytes",
 );
 
 const uc8179KwWaveform = uc8179KwPayload.waveform;

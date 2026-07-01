@@ -200,6 +200,57 @@ const ucLayoutStateCount = (layout: PayloadLayout): number | undefined => {
   return layout.payloadLength / 6;
 };
 
+const traceUcStateTableFields = (
+  profile: ControllerProfile,
+  layout: PayloadLayout,
+): CodecTrace[] | undefined => {
+  if (
+    !profile.storageModels.includes("ucPerTrackStateTable") ||
+    !layout.trackId
+  ) {
+    return undefined;
+  }
+
+  const stateCount = ucLayoutStateCount(layout);
+  if (stateCount === undefined) {
+    return undefined;
+  }
+
+  const levelBitRanges = [
+    [6, 7],
+    [4, 5],
+    [2, 3],
+    [0, 1],
+  ] as const;
+  const traces: CodecTrace[] = [];
+
+  for (let state = 0; state < stateCount; state += 1) {
+    const offset = state * 6;
+
+    levelBitRanges.forEach((bitRange, level) => {
+      traces.push({
+        path: `waveform.tracks.0.states.${state}.levelSelection.${level}`,
+        byteOffset: offset,
+        bitRange,
+      });
+    });
+
+    for (let frame = 0; frame < 4; frame += 1) {
+      traces.push({
+        path: `waveform.tracks.0.states.${state}.frames.${frame}`,
+        byteOffset: offset + 1 + frame,
+      });
+    }
+
+    traces.push({
+      path: `waveform.tracks.0.states.${state}.repeat`,
+      byteOffset: offset + 5,
+    });
+  }
+
+  return traces;
+};
+
 const decodeUcStateTableWaveform = (
   artifact: RawArtifact,
   profile: ControllerProfile,
@@ -299,6 +350,9 @@ export const decodeRawPayload = (
 ): CodecDecodeResult => {
   const normalized = normalizeBytes(bytes);
   const layout = rawByteLayoutForDecode(profile, layoutId);
+  const payloadLayout = layoutId
+    ? findPayloadLayout(profile, layoutId)
+    : undefined;
   const rawArtifact: RawArtifact = {
     id,
     kind: artifactKindForPayload(payloadKind),
@@ -313,11 +367,16 @@ export const decodeRawPayload = (
     (diagnostic) => diagnostic.severity === "error",
   );
   const waveform = hasErrors ? undefined : decodeWaveform(rawArtifact, profile);
+  const traces =
+    payloadLayout && waveform
+      ? (traceUcStateTableFields(profile, payloadLayout) ??
+        traceRawBytes(layout, normalized))
+      : traceRawBytes(layout, normalized);
 
   return {
     ...(waveform ? { waveform } : {}),
     rawArtifact,
-    traces: traceRawBytes(layout, normalized),
+    traces,
     diagnostics,
   };
 };
