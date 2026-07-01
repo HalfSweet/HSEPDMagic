@@ -2,6 +2,7 @@ import {
   assertNoErrors,
   findPayloadLayout,
   validateRawArtifactWithProfile,
+  validateWaveformWithProfile,
 } from "./validators.js";
 import type {
   CodecDecodeResult,
@@ -421,6 +422,8 @@ export const encodeWaveformPayload = (
       `profile ${profile.id} does not define payload layout ${layoutId}`,
     );
   }
+
+  assertNoErrors(validateWaveformWithProfile(waveform, profile));
 
   // ponytail: only UC state tables are codegen-ready; add SSD shared timing after its VS/TP/RP bit tables are verified.
   return encodeUcStateTablePayload(id, waveform, profile, layout);

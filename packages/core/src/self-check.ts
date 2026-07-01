@@ -141,6 +141,8 @@ const uc8179KwState = uc8179KwStates[0];
 assert(uc8179KwState !== undefined, "UC8179 waveform has states");
 const uc8179KwFrame = uc8179KwState.frames[0];
 assert(uc8179KwFrame !== undefined, "UC8179 waveform has frames");
+const uc8179KwLevel = uc8179KwState.levelSelection[0];
+assert(uc8179KwLevel !== undefined, "UC8179 waveform has levels");
 assertNoErrors(validateWaveformWithProfile(uc8179KwWaveform, uc8179Profile));
 assert(
   uc8179KwState.levelSelection.map((level) => level.rawCode).join(",") ===
@@ -185,6 +187,44 @@ assert(
     (diagnostic) => diagnostic.code === "waveform.invalidEncodedByte",
   ),
   "waveform validator catches out-of-range UC frame fields",
+);
+
+const wrongPaletteUc8179Waveform: WaveformIR = {
+  ...uc8179KwWaveform,
+  tracks: [
+    {
+      ...uc8179KwTrack,
+      states: [
+        {
+          ...uc8179KwState,
+          levelSelection: [
+            { ...uc8179KwLevel, paletteId: "uc8179.vcom" },
+            ...uc8179KwState.levelSelection.slice(1),
+          ],
+        },
+        ...uc8179KwStates.slice(1),
+      ],
+    },
+  ],
+};
+assert(
+  (() => {
+    try {
+      encodeWaveformPayload(
+        "uc8179-lutkw-wrong-palette",
+        wrongPaletteUc8179Waveform,
+        uc8179Profile,
+        "uc8179.lutkw",
+      );
+      return false;
+    } catch (caught) {
+      return (
+        caught instanceof Error &&
+        caught.message.startsWith("waveform.levelPaletteMismatch")
+      );
+    }
+  })(),
+  "UC8179 waveform encoder rejects wrong level palette",
 );
 
 assert(
