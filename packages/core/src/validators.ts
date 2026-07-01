@@ -919,6 +919,9 @@ export const validateProjectWithProfile = (
     diagnostics.push(...validateSelectorContext(context));
   });
 
+  const rawArtifactIds = new Set(
+    project.rawArtifacts.map((artifact) => artifact.id),
+  );
   const waveformSetIds = new Set<string>();
   project.waveformSets.forEach((set, index) => {
     if (waveformSetIds.has(set.id)) {
@@ -956,11 +959,38 @@ export const validateProjectWithProfile = (
     }
 
     diagnostics.push(...validateWaveformWithProfile(set.waveform, profile));
+
+    const waveformTrackIds = new Set(
+      set.waveform.tracks.map((track) => track.id),
+    );
+    Object.entries(set.waveform.rawBindings ?? {}).forEach(
+      ([trackId, artifactId]) => {
+        if (!waveformTrackIds.has(trackId)) {
+          diagnostics.push(
+            error(
+              "project.unknownRawBindingTrack",
+              `waveform set ${set.id} raw binding references unknown track ${trackId}`,
+              `waveformSets.${index}.waveform.rawBindings.${trackId}`,
+            ),
+          );
+        }
+
+        if (!rawArtifactIds.has(artifactId)) {
+          diagnostics.push(
+            error(
+              "project.unknownRawBindingArtifact",
+              `waveform set ${set.id} raw binding references unknown raw artifact ${artifactId}`,
+              `waveformSets.${index}.waveform.rawBindings.${trackId}`,
+            ),
+          );
+        }
+      },
+    );
   });
 
-  const rawArtifactIds = new Set<string>();
+  const seenRawArtifactIds = new Set<string>();
   project.rawArtifacts.forEach((artifact, index) => {
-    if (rawArtifactIds.has(artifact.id)) {
+    if (seenRawArtifactIds.has(artifact.id)) {
       diagnostics.push(
         error(
           "project.duplicateRawArtifactId",
@@ -969,7 +999,7 @@ export const validateProjectWithProfile = (
         ),
       );
     }
-    rawArtifactIds.add(artifact.id);
+    seenRawArtifactIds.add(artifact.id);
     diagnostics.push(...validateRawArtifactWithProfile(artifact, profile));
   });
 

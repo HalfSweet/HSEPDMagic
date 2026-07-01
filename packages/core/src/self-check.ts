@@ -247,6 +247,58 @@ assert(
   ).some((diagnostic) => diagnostic.code === "project.unknownSelectorContext"),
   "project validator catches unknown selector references",
 );
+assert(
+  validateProjectWithProfile(
+    {
+      ...project,
+      waveformSets: [
+        {
+          ...firstProjectSet,
+          waveform: {
+            ...firstProjectSet.waveform,
+            rawBindings: {
+              [firstWaveformTrack.id]: "missing-artifact",
+            },
+          },
+        },
+      ],
+    },
+    ssd1677Profile,
+  ).some(
+    (diagnostic) => diagnostic.code === "project.unknownRawBindingArtifact",
+  ),
+  "project validator catches unknown raw binding artifacts",
+);
+assert(
+  validateProjectWithProfile(
+    {
+      ...project,
+      rawArtifacts: [
+        {
+          id: "ssd-raw",
+          kind: "registerPayload",
+          profileId: ssd1677Profile.id,
+          layoutId: "ssd1677.writeLutRegister",
+          payloadKind: "registerPayload",
+          bytes: Array(105).fill(0),
+        },
+      ],
+      waveformSets: [
+        {
+          ...firstProjectSet,
+          waveform: {
+            ...firstProjectSet.waveform,
+            rawBindings: {
+              "missing-track": "ssd-raw",
+            },
+          },
+        },
+      ],
+    },
+    ssd1677Profile,
+  ).some((diagnostic) => diagnostic.code === "project.unknownRawBindingTrack"),
+  "project validator catches unknown raw binding tracks",
+);
 
 assertNoErrors(
   decodeRawPayload(
