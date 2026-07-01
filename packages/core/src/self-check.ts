@@ -68,6 +68,13 @@ assertNoErrors(validateSelectorContext(ssdBwrTargetColorContext));
 assertNoErrors(validateControllerProfile(ssd1677Profile));
 assertNoErrors(validateControllerProfile(uc8179Profile));
 assert(
+  validateSelectorContext({
+    ...ssdBwrTargetColorContext,
+    kind: "bogus" as unknown as "targetColor",
+  }).some((diagnostic) => diagnostic.code === "selector.invalidKind"),
+  "selector validator catches invalid context kinds",
+);
+assert(
   validateControllerProfile({
     ...ssd1677Profile,
     storageModels: ["ssdSharedTiming", "ssdSharedTiming"],
@@ -127,6 +134,32 @@ assert(
     inputs: [firstSelectorInput, firstSelectorInput],
   }).some((diagnostic) => diagnostic.code === "selector.duplicateInputId"),
   "selector validator catches duplicate inputs",
+);
+assert(
+  validateSelectorContext({
+    ...ssdBwrTargetColorContext,
+    inputs: [
+      {
+        ...firstSelectorInput,
+        logicalRole: "bogus" as unknown as "targetRed",
+      },
+      ...ssdBwrTargetColorContext.inputs.slice(1),
+    ],
+  }).some((diagnostic) => diagnostic.code === "selector.invalidInputRole"),
+  "selector validator catches invalid input roles",
+);
+assert(
+  validateSelectorContext({
+    ...ssdBwrTargetColorContext,
+    inputs: [
+      {
+        ...firstSelectorInput,
+        polarity: "bogus" as unknown as "normal",
+      },
+      ...ssdBwrTargetColorContext.inputs.slice(1),
+    ],
+  }).some((diagnostic) => diagnostic.code === "selector.invalidInputPolarity"),
+  "selector validator catches invalid input polarities",
 );
 assert(
   validateSelectorContext({

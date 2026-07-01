@@ -37,6 +37,25 @@ const encodedSpecials = new Set([
   "reserved",
   "profileDefined",
 ]);
+const selectorContextKindValues = new Set([
+  "targetColor",
+  "oldNewTransition",
+  "vendorDefined",
+]);
+const selectorInputRoleValues = new Set([
+  "targetBW",
+  "targetRed",
+  "old",
+  "new",
+  "kw",
+  "red",
+  "vendorDefined",
+]);
+const selectorInputPolarityValues = new Set([
+  "normal",
+  "inverted",
+  "vendorDefined",
+]);
 const storageModelValues = new Set(["ssdSharedTiming", "ucPerTrackStateTable"]);
 const payloadKindValues = new Set(["rawBytes", "cArray", "registerPayload"]);
 const trackRoleValues = new Set(["source", "vcom", "border", "vendorDefined"]);
@@ -286,7 +305,37 @@ export const validateSelectorContext = (
     context.trackBindings.map((binding) => binding.trackId),
   );
 
+  if (!selectorContextKindValues.has(context.kind)) {
+    diagnostics.push(
+      error(
+        "selector.invalidKind",
+        `selector kind is not supported: ${context.kind}`,
+        "kind",
+      ),
+    );
+  }
+
   context.inputs.forEach((input, index) => {
+    if (!selectorInputRoleValues.has(input.logicalRole)) {
+      diagnostics.push(
+        error(
+          "selector.invalidInputRole",
+          `selector input role is not supported: ${input.logicalRole}`,
+          `inputs.${index}.logicalRole`,
+        ),
+      );
+    }
+
+    if (!selectorInputPolarityValues.has(input.polarity)) {
+      diagnostics.push(
+        error(
+          "selector.invalidInputPolarity",
+          `selector input polarity is not supported: ${input.polarity}`,
+          `inputs.${index}.polarity`,
+        ),
+      );
+    }
+
     if (inputIds.has(input.id)) {
       diagnostics.push(
         error(
