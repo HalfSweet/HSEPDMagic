@@ -77,9 +77,23 @@ assert(
 assert(
   validateControllerProfile({
     ...ssd1677Profile,
+    storageModels: ["bogus" as unknown as "ssdSharedTiming"],
+  }).some((diagnostic) => diagnostic.code === "profile.invalidStorageModel"),
+  "profile validator catches invalid storage models",
+);
+assert(
+  validateControllerProfile({
+    ...ssd1677Profile,
     payloadKinds: ["rawBytes", "rawBytes"],
   }).some((diagnostic) => diagnostic.code === "profile.duplicatePayloadKind"),
   "profile validator catches duplicate payload kinds",
+);
+assert(
+  validateControllerProfile({
+    ...ssd1677Profile,
+    payloadKinds: ["bogus" as unknown as "rawBytes"],
+  }).some((diagnostic) => diagnostic.code === "profile.invalidPayloadKind"),
+  "profile validator catches invalid payload kinds",
 );
 assert(
   validateControllerProfile({

@@ -37,6 +37,8 @@ const encodedSpecials = new Set([
   "reserved",
   "profileDefined",
 ]);
+const storageModelValues = new Set(["ssdSharedTiming", "ucPerTrackStateTable"]);
+const payloadKindValues = new Set(["rawBytes", "cArray", "registerPayload"]);
 const rawArtifactKinds = new Set([
   "cArray",
   "binaryBlob",
@@ -729,6 +731,16 @@ export const validateControllerProfile = (
   }
   const storageModels = new Set<string>();
   profile.storageModels.forEach((storageModel, index) => {
+    if (!storageModelValues.has(storageModel)) {
+      diagnostics.push(
+        error(
+          "profile.invalidStorageModel",
+          `storage model is not supported: ${storageModel}`,
+          `storageModels.${index}`,
+        ),
+      );
+    }
+
     if (storageModels.has(storageModel)) {
       diagnostics.push(
         error(
@@ -752,6 +764,16 @@ export const validateControllerProfile = (
   }
   const payloadKinds = new Set<string>();
   profile.payloadKinds.forEach((payloadKind, index) => {
+    if (!payloadKindValues.has(payloadKind)) {
+      diagnostics.push(
+        error(
+          "profile.invalidPayloadKind",
+          `payload kind is not supported: ${payloadKind}`,
+          `payloadKinds.${index}`,
+        ),
+      );
+    }
+
     if (payloadKinds.has(payloadKind)) {
       diagnostics.push(
         error(
