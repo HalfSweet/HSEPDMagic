@@ -157,7 +157,10 @@ export default function Home() {
                     <Metric
                       icon={FileCode2}
                       label="Payloads"
-                      value={profile.payloadKinds.length}
+                      value={
+                        profile.payloadLayouts?.length ??
+                        profile.payloadKinds.length
+                      }
                     />
                   </div>
 
@@ -185,6 +188,46 @@ export default function Home() {
                       </tbody>
                     </table>
                   </div>
+
+                  {profile.payloadLayouts?.length ? (
+                    <div className="grid gap-2">
+                      <div className="flex items-center gap-2 text-sm font-semibold">
+                        <FileCode2 className="size-4 text-amber-700" />
+                        Payload layouts
+                      </div>
+                      <div className="overflow-hidden rounded-md border border-zinc-200">
+                        <table className="w-full text-left text-sm">
+                          <thead className="bg-zinc-50 text-xs uppercase text-zinc-500">
+                            <tr>
+                              <th className="px-3 py-2 font-medium">Layout</th>
+                              <th className="px-3 py-2 font-medium">Cmd</th>
+                              <th className="px-3 py-2 font-medium">Bytes</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-zinc-100">
+                            {profile.payloadLayouts.map((layout) => (
+                              <tr key={layout.id}>
+                                <td className="px-3 py-2 text-zinc-700">
+                                  {layout.displayName}
+                                </td>
+                                <td className="px-3 py-2 font-mono text-xs">
+                                  {layout.commandByte === undefined
+                                    ? "-"
+                                    : `0x${layout.commandByte
+                                        .toString(16)
+                                        .padStart(2, "0")
+                                        .toUpperCase()}`}
+                                </td>
+                                <td className="px-3 py-2 font-mono text-xs">
+                                  {layout.payloadLength ?? "var"}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  ) : null}
 
                   <div className="grid gap-2">
                     <div className="flex items-center gap-2 text-sm font-semibold">
