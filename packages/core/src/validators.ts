@@ -585,6 +585,16 @@ export const validateWaveformWithProfile = (
         ),
       );
     } else {
+      if (definition.rawName !== track.rawName) {
+        diagnostics.push(
+          error(
+            "waveform.trackRawNameMismatch",
+            `track ${track.id} raw name ${track.rawName} does not match profile raw name ${definition.rawName}`,
+            `tracks.${index}.rawName`,
+          ),
+        );
+      }
+
       if (definition.role !== track.role) {
         diagnostics.push(
           error(

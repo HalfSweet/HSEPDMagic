@@ -366,6 +366,16 @@ assert(
   ).some((diagnostic) => diagnostic.code === "waveform.duplicateTrackId"),
   "waveform validator catches duplicate tracks",
 );
+assert(
+  validateWaveformWithProfile(
+    {
+      ...waveform,
+      tracks: [{ ...firstWaveformTrack, rawName: "WRONG" }],
+    },
+    ssd1677Profile,
+  ).some((diagnostic) => diagnostic.code === "waveform.trackRawNameMismatch"),
+  "waveform validator catches raw track name mismatches",
+);
 const customSourcePalette = {
   ...firstSsdPalette,
   id: "custom.source",
