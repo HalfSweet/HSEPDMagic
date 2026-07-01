@@ -8,6 +8,7 @@ import { ssd1677Profile, ssdBwrTargetColorContext } from "./profiles.js";
 import type { SelectorContext, WaveformIR } from "./schema.js";
 import {
   assertNoErrors,
+  validateControllerProfile,
   validateSelectorContext,
   validateWaveformWithProfile,
 } from "./validators.js";
@@ -43,6 +44,7 @@ assert(
 );
 
 assertNoErrors(validateSelectorContext(ssdBwrTargetColorContext));
+assertNoErrors(validateControllerProfile(ssd1677Profile));
 
 const brokenContext: SelectorContext = {
   ...ssdBwrTargetColorContext,
@@ -54,6 +56,24 @@ assert(
     (diagnostic) => diagnostic.code === "selector.missingClass",
   ),
   "selector validator catches missing coverage",
+);
+
+const firstSsdTrack = ssd1677Profile.trackDefinitions[0];
+if (!firstSsdTrack) {
+  throw new Error("SSD1677 profile has at least one track");
+}
+
+assert(
+  validateControllerProfile({
+    ...ssd1677Profile,
+    trackDefinitions: [
+      {
+        ...firstSsdTrack,
+        paletteId: "missing.palette",
+      },
+    ],
+  }).some((diagnostic) => diagnostic.code === "profile.unknownTrackPalette"),
+  "profile validator catches unknown track palettes",
 );
 
 const waveform: WaveformIR = {
