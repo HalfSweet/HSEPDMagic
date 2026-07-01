@@ -718,6 +718,19 @@ assert(
   "raw artifact validator catches byte ranges outside payloads",
 );
 assert(
+  validateRawArtifactWithProfile(
+    {
+      ...decoded.rawArtifact,
+      byteRanges: [
+        { label: "left", offset: 0, length: 2 },
+        { label: "right", offset: 1, length: 1 },
+      ],
+    },
+    layoutProfile,
+  ).some((diagnostic) => diagnostic.code === "codec.overlappingByteRange"),
+  "raw artifact validator catches overlapping byte ranges",
+);
+assert(
   decodeRawPayload(
     "bad-payload",
     layoutProfile,

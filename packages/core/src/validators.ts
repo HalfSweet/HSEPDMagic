@@ -934,6 +934,7 @@ export const validateRawArtifactWithProfile = (
   });
 
   const artifactRangeLabels = new Set<string>();
+  const artifactRangeOffsets = new Map<number, string>();
   artifact.byteRanges?.forEach((range, index) => {
     if (artifactRangeLabels.has(range.label)) {
       diagnostics.push(
@@ -970,6 +971,27 @@ export const validateRawArtifactWithProfile = (
           `byteRanges.${index}`,
         ),
       );
+    }
+
+    for (
+      let offset = range.offset;
+      offset < range.offset + range.length;
+      offset += 1
+    ) {
+      const previous = artifactRangeOffsets.get(offset);
+
+      if (previous) {
+        diagnostics.push(
+          error(
+            "codec.overlappingByteRange",
+            `byte ${offset} is covered by both ${previous} and ${range.label}`,
+            `byteRanges.${index}`,
+          ),
+        );
+        continue;
+      }
+
+      artifactRangeOffsets.set(offset, range.label);
     }
   });
 
