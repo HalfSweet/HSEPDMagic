@@ -212,6 +212,7 @@ export const validateSelectorContext = (
   const bitOrderIds = new Set<string>();
   const classIds = new Set<string>();
   const classKeys = new Set<string>();
+  const boundClassIds = new Set<string>();
 
   context.inputs.forEach((input, index) => {
     if (inputIds.has(input.id)) {
@@ -316,6 +317,19 @@ export const validateSelectorContext = (
           "selector.unknownBindingClass",
           `track binding references unknown class: ${binding.classId}`,
           `trackBindings.${index}.classId`,
+        ),
+      );
+    }
+    boundClassIds.add(binding.classId);
+  });
+
+  context.classes.forEach((selectorClass) => {
+    if (!boundClassIds.has(selectorClass.id)) {
+      diagnostics.push(
+        error(
+          "selector.missingTrackBinding",
+          `selector class ${selectorClass.id} has no track binding`,
+          "trackBindings",
         ),
       );
     }

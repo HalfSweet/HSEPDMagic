@@ -90,6 +90,13 @@ assert(
   }).some((diagnostic) => diagnostic.code === "selector.missingBitOrderInput"),
   "selector validator catches missing bitOrder inputs",
 );
+assert(
+  validateSelectorContext({
+    ...ssdBwrTargetColorContext,
+    trackBindings: ssdBwrTargetColorContext.trackBindings.slice(0, 3),
+  }).some((diagnostic) => diagnostic.code === "selector.missingTrackBinding"),
+  "selector validator catches unbound classes",
+);
 
 const firstSsdTrack = ssd1677Profile.trackDefinitions[0];
 if (!firstSsdTrack) {
