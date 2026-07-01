@@ -59,6 +59,14 @@ const selectorInputPolarityValues = new Set([
 const storageModelValues = new Set(["ssdSharedTiming", "ucPerTrackStateTable"]);
 const payloadKindValues = new Set(["rawBytes", "cArray", "registerPayload"]);
 const trackRoleValues = new Set(["source", "vcom", "border", "vendorDefined"]);
+const levelKindValues = new Set([
+  "rail",
+  "relativeToVcom",
+  "floating",
+  "zero",
+  "notAvailable",
+  "vendorDefined",
+]);
 const rawArtifactKinds = new Set([
   "cArray",
   "binaryBlob",
@@ -102,6 +110,16 @@ const validateLevelRef = (
   path: string,
 ): ValidationDiagnostic[] => {
   const diagnostics: ValidationDiagnostic[] = [];
+
+  if (!levelKindValues.has(level.kind)) {
+    diagnostics.push(
+      error(
+        "waveform.invalidLevelKind",
+        `level kind is not supported: ${level.kind}`,
+        `${path}.kind`,
+      ),
+    );
+  }
 
   if (level.paletteId !== paletteId) {
     diagnostics.push(
@@ -916,6 +934,16 @@ export const validateControllerProfile = (
         );
       }
       rawCodes.add(level.rawCode);
+
+      if (!levelKindValues.has(level.kind)) {
+        diagnostics.push(
+          error(
+            "profile.invalidLevelKind",
+            `level kind is not supported: ${level.kind}`,
+            `levelPalettes.${index}.levels.${levelIndex}.kind`,
+          ),
+        );
+      }
 
       if (level.paletteId !== palette.id) {
         diagnostics.push(

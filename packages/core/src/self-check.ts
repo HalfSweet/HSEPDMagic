@@ -277,6 +277,23 @@ assert(
 assert(
   validateControllerProfile({
     ...ssd1677Profile,
+    levelPalettes: [
+      {
+        ...firstSsdPalette,
+        levels: [
+          {
+            ...firstSsdLevel,
+            kind: "bogus" as unknown as typeof firstSsdLevel.kind,
+          },
+        ],
+      },
+    ],
+  }).some((diagnostic) => diagnostic.code === "profile.invalidLevelKind"),
+  "profile validator catches invalid level kinds",
+);
+assert(
+  validateControllerProfile({
+    ...ssd1677Profile,
     rawByteLayout: {
       ...ssdRawLayout,
       reservedMaskByOffset: { 105: 0xff },
@@ -573,6 +590,33 @@ assert(uc8179KwFrame !== undefined, "UC8179 waveform has frames");
 const uc8179KwLevel = uc8179KwState.levelSelection[0];
 assert(uc8179KwLevel !== undefined, "UC8179 waveform has levels");
 assertNoErrors(validateWaveformWithProfile(uc8179KwWaveform, uc8179Profile));
+assert(
+  validateWaveformWithProfile(
+    {
+      ...uc8179KwWaveform,
+      tracks: [
+        {
+          ...uc8179KwTrack,
+          states: [
+            {
+              ...uc8179KwState,
+              levelSelection: [
+                {
+                  ...uc8179KwLevel,
+                  kind: "bogus" as unknown as typeof uc8179KwLevel.kind,
+                },
+                ...uc8179KwState.levelSelection.slice(1),
+              ],
+            },
+            ...uc8179KwStates.slice(1),
+          ],
+        },
+      ],
+    },
+    uc8179Profile,
+  ).some((diagnostic) => diagnostic.code === "waveform.invalidLevelKind"),
+  "waveform validator catches invalid level kinds",
+);
 assert(
   validateWaveformWithProfile(
     {
