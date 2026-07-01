@@ -1,6 +1,7 @@
 import type {
   ControllerProfile,
   LevelPalette,
+  PayloadLayout,
   SelectorContext,
   TrackRole,
 } from "./schema.js";
@@ -96,6 +97,27 @@ const ssdSourcePalette = vendorLevels("ssd1677.source", "SSD1677 source", [
 ]);
 const ssdVcomPalette = vendorLevels("ssd1677.vcom", "SSD1677 VCOM", ["vcom"]);
 
+const ssd1677WriteLutLayout: PayloadLayout = {
+  id: "ssd1677.writeLutRegister",
+  displayName: "Write LUT register (0x32)",
+  payloadKind: "registerPayload",
+  commandByte: 0x32,
+  payloadLength: 105,
+  byteRanges: [
+    ...Array.from({ length: 5 }, (_, lut) => ({
+      label: `lut${lut}.levels`,
+      offset: lut * 10,
+      length: 10,
+    })),
+    ...Array.from({ length: 10 }, (_, group) => ({
+      label: `group${group}.timing`,
+      offset: 50 + group * 5,
+      length: 5,
+    })),
+    { label: "frameRate", offset: 100, length: 5 },
+  ],
+};
+
 export const ssd1677Profile: ControllerProfile = {
   id: "ssd1677",
   vendor: "Solomon Systech",
@@ -134,6 +156,8 @@ export const ssd1677Profile: ControllerProfile = {
     },
   ],
   levelPalettes: [ssdSourcePalette, ssdVcomPalette],
+  rawByteLayout: ssd1677WriteLutLayout,
+  payloadLayouts: [ssd1677WriteLutLayout],
   payloadKinds: ["rawBytes", "cArray", "registerPayload"],
   selectorContexts: [ssdBwrTargetColorContext],
 };
@@ -145,6 +169,71 @@ const ucVcomPalette = vendorLevels("uc8179.vcom", "UC8179 VCOM", ["vcom"]);
 const ucBorderPalette = vendorLevels("uc8179.border", "UC8179 border", [
   "border",
 ]);
+
+const uc8179StateTableLayout = (
+  id: string,
+  displayName: string,
+  commandByte: number,
+  trackId: string,
+  groups: number,
+): PayloadLayout => ({
+  id,
+  displayName,
+  payloadKind: "registerPayload",
+  commandByte,
+  trackId,
+  payloadLength: groups * 6,
+  byteRanges: Array.from({ length: groups }, (_, group) => ({
+    label: `state${group}.bytes`,
+    offset: group * 6,
+    length: 6,
+  })),
+});
+
+const uc8179PayloadLayouts = [
+  uc8179StateTableLayout(
+    "uc8179.lutc",
+    "VCOM LUT (0x20)",
+    0x20,
+    "uc8179.lutc",
+    10,
+  ),
+  uc8179StateTableLayout(
+    "uc8179.lutww",
+    "W2W LUT (0x21)",
+    0x21,
+    "uc8179.lutww",
+    7,
+  ),
+  uc8179StateTableLayout(
+    "uc8179.lutkw",
+    "K2W LUT (0x22)",
+    0x22,
+    "uc8179.lutkw",
+    10,
+  ),
+  uc8179StateTableLayout(
+    "uc8179.lutwk",
+    "W2K LUT (0x23)",
+    0x23,
+    "uc8179.lutwk",
+    10,
+  ),
+  uc8179StateTableLayout(
+    "uc8179.lutkk",
+    "K2K LUT (0x24)",
+    0x24,
+    "uc8179.lutkk",
+    10,
+  ),
+  uc8179StateTableLayout(
+    "uc8179.lutbd",
+    "Border LUT (0x25)",
+    0x25,
+    "uc8179.lutbd",
+    7,
+  ),
+] as const;
 
 export const uc8179Profile: ControllerProfile = {
   id: "uc8179",
@@ -190,6 +279,7 @@ export const uc8179Profile: ControllerProfile = {
     },
   ],
   levelPalettes: [ucSourcePalette, ucVcomPalette, ucBorderPalette],
+  payloadLayouts: uc8179PayloadLayouts,
   payloadKinds: ["rawBytes", "cArray", "registerPayload"],
   selectorContexts: [ucKwOldNewContext],
 };

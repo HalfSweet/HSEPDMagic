@@ -1,5 +1,6 @@
 import {
   assertNoErrors,
+  findPayloadLayout,
   validateRawArtifactWithProfile,
 } from "./validators.js";
 import type {
@@ -7,6 +8,7 @@ import type {
   CodecTrace,
   ControllerProfile,
   PayloadKind,
+  RawByteLayout,
   RawArtifact,
   RawArtifactKind,
 } from "./schema.js";
@@ -98,10 +100,10 @@ const artifactKindForPayload = (payloadKind: PayloadKind): RawArtifactKind => {
 };
 
 const traceRawBytes = (
-  profile: ControllerProfile,
+  layout: RawByteLayout | undefined,
   bytes: readonly number[],
 ): CodecTrace[] => {
-  const ranges = profile.rawByteLayout?.byteRanges ?? [];
+  const ranges = layout?.byteRanges ?? [];
 
   if (ranges.length === 0) {
     return bytes.map((_, byteOffset) => ({
@@ -131,27 +133,45 @@ const traceRawBytes = (
   });
 };
 
+const rawByteLayoutForDecode = (
+  profile: ControllerProfile,
+  layoutId: string | undefined,
+): RawByteLayout | undefined => {
+  if (layoutId) {
+    return findPayloadLayout(profile, layoutId);
+  }
+
+  if (profile.rawByteLayout) {
+    return profile.rawByteLayout;
+  }
+
+  return profile.payloadLayouts?.length === 1
+    ? profile.payloadLayouts[0]
+    : undefined;
+};
+
 export const decodeRawPayload = (
   id: string,
   profile: ControllerProfile,
   bytes: Iterable<number>,
   payloadKind: PayloadKind = "registerPayload",
+  layoutId?: string,
 ): CodecDecodeResult => {
   const normalized = normalizeBytes(bytes);
+  const layout = rawByteLayoutForDecode(profile, layoutId);
   const rawArtifact: RawArtifact = {
     id,
     kind: artifactKindForPayload(payloadKind),
     profileId: profile.id,
+    ...(layoutId ? { layoutId } : {}),
     payloadKind,
     bytes: normalized,
-    ...(profile.rawByteLayout?.byteRanges
-      ? { byteRanges: profile.rawByteLayout.byteRanges }
-      : {}),
+    ...(layout?.byteRanges ? { byteRanges: layout.byteRanges } : {}),
   };
 
   return {
     rawArtifact,
-    traces: traceRawBytes(profile, normalized),
+    traces: traceRawBytes(layout, normalized),
     diagnostics: validateRawArtifactWithProfile(rawArtifact, profile),
   };
 };

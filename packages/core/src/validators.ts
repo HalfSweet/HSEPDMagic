@@ -1,6 +1,7 @@
 import type {
   ControllerProfile,
   RawArtifact,
+  RawByteLayout,
   SelectorContext,
   ValidationDiagnostic,
   WaveformIR,
@@ -23,6 +24,134 @@ const allBitKeys = (width: number): string[] =>
   Array.from({ length: 2 ** width }, (_, value) =>
     value.toString(2).padStart(width, "0"),
   );
+
+const validateRawByteLayoutShape = (
+  layout: RawByteLayout,
+  path: string,
+): ValidationDiagnostic[] => {
+  const diagnostics: ValidationDiagnostic[] = [];
+
+  if (
+    layout.payloadLength !== undefined &&
+    (!Number.isInteger(layout.payloadLength) || layout.payloadLength < 0)
+  ) {
+    diagnostics.push(
+      error(
+        "profile.invalidPayloadLength",
+        `payload length must be a non-negative integer`,
+        `${path}.payloadLength`,
+      ),
+    );
+  }
+
+  const occupiedOffsets = new Map<number, string>();
+
+  layout.byteRanges?.forEach((range, index) => {
+    if (
+      !Number.isInteger(range.offset) ||
+      !Number.isInteger(range.length) ||
+      range.offset < 0 ||
+      range.length < 0
+    ) {
+      diagnostics.push(
+        error(
+          "profile.invalidByteRange",
+          `byte range ${range.label} must use non-negative integer offset and length`,
+          `${path}.byteRanges.${index}`,
+        ),
+      );
+      return;
+    }
+
+    if (
+      layout.payloadLength !== undefined &&
+      range.offset + range.length > layout.payloadLength
+    ) {
+      diagnostics.push(
+        error(
+          "profile.byteRangeOutOfBounds",
+          `byte range ${range.label} exceeds payload length ${layout.payloadLength}`,
+          `${path}.byteRanges.${index}`,
+        ),
+      );
+    }
+
+    for (
+      let offset = range.offset;
+      offset < range.offset + range.length;
+      offset += 1
+    ) {
+      const previous = occupiedOffsets.get(offset);
+
+      if (previous) {
+        diagnostics.push(
+          error(
+            "profile.overlappingByteRange",
+            `byte ${offset} is covered by both ${previous} and ${range.label}`,
+            `${path}.byteRanges.${index}`,
+          ),
+        );
+        continue;
+      }
+
+      occupiedOffsets.set(offset, range.label);
+    }
+  });
+
+  Object.entries(layout.reservedMaskByOffset ?? {}).forEach(
+    ([offsetText, mask]) => {
+      const offset = Number(offsetText);
+
+      if (
+        !Number.isInteger(offset) ||
+        offset < 0 ||
+        !Number.isInteger(mask) ||
+        mask < 0 ||
+        mask > 0xff
+      ) {
+        diagnostics.push(
+          error(
+            "profile.invalidReservedMask",
+            `reserved mask at byte ${offsetText} must use a byte offset and 0..255 mask`,
+            `${path}.reservedMaskByOffset.${offsetText}`,
+          ),
+        );
+      }
+    },
+  );
+
+  return diagnostics;
+};
+
+export const findPayloadLayout = (
+  profile: ControllerProfile,
+  layoutId: string,
+): RawByteLayout | undefined =>
+  profile.payloadLayouts?.find((layout) => layout.id === layoutId);
+
+const rawByteLayoutForArtifact = (
+  artifact: RawArtifact,
+  profile: ControllerProfile,
+): RawByteLayout | undefined => {
+  if (artifact.layoutId) {
+    return findPayloadLayout(profile, artifact.layoutId);
+  }
+
+  if (profile.rawByteLayout) {
+    return profile.rawByteLayout;
+  }
+
+  const matchingLayouts =
+    profile.payloadLayouts?.filter(
+      (layout) => layout.payloadKind === artifact.payloadKind,
+    ) ?? [];
+
+  if (matchingLayouts.length === 1) {
+    return matchingLayouts[0];
+  }
+
+  return undefined;
+};
 
 export const validateSelectorContext = (
   context: SelectorContext,
@@ -282,100 +411,64 @@ export const validateControllerProfile = (
     });
   });
 
-  const layout = profile.rawByteLayout;
-
-  if (!layout) {
-    return diagnostics;
-  }
-
-  if (
-    layout.payloadLength !== undefined &&
-    (!Number.isInteger(layout.payloadLength) || layout.payloadLength < 0)
-  ) {
+  if (profile.rawByteLayout) {
     diagnostics.push(
-      error(
-        "profile.invalidPayloadLength",
-        `payload length must be a non-negative integer`,
-        "rawByteLayout.payloadLength",
-      ),
+      ...validateRawByteLayoutShape(profile.rawByteLayout, "rawByteLayout"),
     );
   }
 
-  const occupiedOffsets = new Map<number, string>();
+  const payloadLayoutIds = new Set<string>();
+  profile.payloadLayouts?.forEach((layout, index) => {
+    const path = `payloadLayouts.${index}`;
 
-  layout.byteRanges?.forEach((range, index) => {
-    if (
-      !Number.isInteger(range.offset) ||
-      !Number.isInteger(range.length) ||
-      range.offset < 0 ||
-      range.length < 0
-    ) {
+    if (payloadLayoutIds.has(layout.id)) {
       diagnostics.push(
         error(
-          "profile.invalidByteRange",
-          `byte range ${range.label} must use non-negative integer offset and length`,
-          `rawByteLayout.byteRanges.${index}`,
+          "profile.duplicatePayloadLayoutId",
+          `duplicate payload layout id: ${layout.id}`,
+          `${path}.id`,
         ),
       );
-      return;
     }
+    payloadLayoutIds.add(layout.id);
 
-    if (
-      layout.payloadLength !== undefined &&
-      range.offset + range.length > layout.payloadLength
-    ) {
+    if (!profile.payloadKinds.includes(layout.payloadKind)) {
       diagnostics.push(
         error(
-          "profile.byteRangeOutOfBounds",
-          `byte range ${range.label} exceeds payload length ${layout.payloadLength}`,
-          `rawByteLayout.byteRanges.${index}`,
+          "profile.unsupportedPayloadLayoutKind",
+          `payload layout ${layout.id} uses unsupported kind ${layout.payloadKind}`,
+          `${path}.payloadKind`,
         ),
       );
     }
 
-    for (
-      let offset = range.offset;
-      offset < range.offset + range.length;
-      offset += 1
+    if (
+      layout.commandByte !== undefined &&
+      (!Number.isInteger(layout.commandByte) ||
+        layout.commandByte < 0 ||
+        layout.commandByte > 0xff)
     ) {
-      const previous = occupiedOffsets.get(offset);
-
-      if (previous) {
-        diagnostics.push(
-          error(
-            "profile.overlappingByteRange",
-            `byte ${offset} is covered by both ${previous} and ${range.label}`,
-            `rawByteLayout.byteRanges.${index}`,
-          ),
-        );
-        continue;
-      }
-
-      occupiedOffsets.set(offset, range.label);
+      diagnostics.push(
+        error(
+          "profile.invalidCommandByte",
+          `payload layout ${layout.id} command byte must be 0..255`,
+          `${path}.commandByte`,
+        ),
+      );
     }
+
+    if (layout.trackId && !trackIds.has(layout.trackId)) {
+      diagnostics.push(
+        error(
+          "profile.unknownPayloadLayoutTrack",
+          `payload layout ${layout.id} references unknown track ${layout.trackId}`,
+          `${path}.trackId`,
+        ),
+      );
+    }
+
+    diagnostics.push(...validateRawByteLayoutShape(layout, path));
   });
-
-  Object.entries(layout.reservedMaskByOffset ?? {}).forEach(
-    ([offsetText, mask]) => {
-      const offset = Number(offsetText);
-
-      if (
-        !Number.isInteger(offset) ||
-        offset < 0 ||
-        !Number.isInteger(mask) ||
-        mask < 0 ||
-        mask > 0xff
-      ) {
-        diagnostics.push(
-          error(
-            "profile.invalidReservedMask",
-            `reserved mask at byte ${offsetText} must use a byte offset and 0..255 mask`,
-            `rawByteLayout.reservedMaskByOffset.${offsetText}`,
-          ),
-        );
-      }
-    },
-  );
 
   return diagnostics;
 };
@@ -418,7 +511,33 @@ export const validateRawArtifactWithProfile = (
     }
   });
 
-  const layout = profile.rawByteLayout;
+  if (artifact.layoutId && !findPayloadLayout(profile, artifact.layoutId)) {
+    diagnostics.push(
+      error(
+        "codec.unknownPayloadLayout",
+        `profile ${profile.id} does not define payload layout ${artifact.layoutId}`,
+        "layoutId",
+      ),
+    );
+  }
+
+  if (
+    !artifact.layoutId &&
+    !profile.rawByteLayout &&
+    (profile.payloadLayouts?.filter(
+      (layout) => layout.payloadKind === artifact.payloadKind,
+    ).length ?? 0) > 1
+  ) {
+    diagnostics.push(
+      error(
+        "codec.ambiguousPayloadLayout",
+        `profile ${profile.id} has multiple ${artifact.payloadKind} layouts; layoutId is required`,
+        "layoutId",
+      ),
+    );
+  }
+
+  const layout = rawByteLayoutForArtifact(artifact, profile);
 
   if (!layout) {
     return diagnostics;

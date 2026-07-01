@@ -141,6 +141,7 @@ export interface RawArtifact {
   readonly id: string;
   readonly kind: RawArtifactKind;
   readonly profileId: string;
+  readonly layoutId?: string;
   readonly payloadKind: PayloadKind;
   readonly bytes: readonly number[];
   readonly byteRanges?: readonly RawByteRange[];
@@ -171,6 +172,14 @@ export interface RawByteLayout {
   readonly reservedMaskByOffset?: Readonly<Record<number, number>>;
 }
 
+export interface PayloadLayout extends RawByteLayout {
+  readonly id: string;
+  readonly displayName: string;
+  readonly payloadKind: PayloadKind;
+  readonly commandByte?: number;
+  readonly trackId?: string;
+}
+
 export interface ControllerProfile {
   readonly id: string;
   readonly vendor: string;
@@ -181,6 +190,7 @@ export interface ControllerProfile {
   readonly levelPalettes: readonly LevelPalette[];
   readonly timingEncoding?: Readonly<Record<string, string>>;
   readonly rawByteLayout?: RawByteLayout;
+  readonly payloadLayouts?: readonly PayloadLayout[];
   readonly payloadKinds: readonly PayloadKind[];
   readonly validationRules?: readonly string[];
   readonly selectorContexts?: readonly SelectorContext[];

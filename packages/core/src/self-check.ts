@@ -4,7 +4,11 @@ import {
   formatCArray,
   parseCArray,
 } from "./codecs.js";
-import { ssd1677Profile, ssdBwrTargetColorContext } from "./profiles.js";
+import {
+  ssd1677Profile,
+  ssdBwrTargetColorContext,
+  uc8179Profile,
+} from "./profiles.js";
 import type { SelectorContext, WaveformIR } from "./schema.js";
 import {
   assertNoErrors,
@@ -45,6 +49,7 @@ assert(
 
 assertNoErrors(validateSelectorContext(ssdBwrTargetColorContext));
 assertNoErrors(validateControllerProfile(ssd1677Profile));
+assertNoErrors(validateControllerProfile(uc8179Profile));
 
 const brokenContext: SelectorContext = {
   ...ssdBwrTargetColorContext,
@@ -89,6 +94,50 @@ const waveform: WaveformIR = {
 };
 
 assertNoErrors(validateWaveformWithProfile(waveform, ssd1677Profile));
+
+assertNoErrors(
+  decodeRawPayload(
+    "ssd1677-lut",
+    ssd1677Profile,
+    Array(105).fill(0),
+    "registerPayload",
+    "ssd1677.writeLutRegister",
+  ).diagnostics,
+);
+
+const uc8179KwPayload = decodeRawPayload(
+  "uc8179-lutkw",
+  uc8179Profile,
+  Array(60).fill(0),
+  "registerPayload",
+  "uc8179.lutkw",
+);
+
+assertNoErrors(uc8179KwPayload.diagnostics);
+assert(
+  uc8179KwPayload.traces.length === 60,
+  "UC8179 payload decoder emits one trace per byte",
+);
+assert(
+  decodeRawPayload(
+    "uc8179-lutkw-too-long",
+    uc8179Profile,
+    Array(61).fill(0),
+    "registerPayload",
+    "uc8179.lutkw",
+  ).diagnostics.some((diagnostic) => diagnostic.code === "codec.payloadLength"),
+  "UC8179 payload validator catches command/data length confusion",
+);
+assert(
+  decodeRawPayload(
+    "uc8179-ambiguous",
+    uc8179Profile,
+    Array(60).fill(0),
+  ).diagnostics.some(
+    (diagnostic) => diagnostic.code === "codec.ambiguousPayloadLayout",
+  ),
+  "UC8179 payload validator requires layout id",
+);
 
 const layoutProfile = {
   ...ssd1677Profile,
