@@ -85,6 +85,32 @@ assert(
   "profile validator catches unknown track palettes",
 );
 
+const firstSsdPalette = ssd1677Profile.levelPalettes[0];
+assert(firstSsdPalette !== undefined, "SSD1677 profile has a palette");
+const firstSsdLevel = firstSsdPalette.levels[0];
+assert(firstSsdLevel !== undefined, "SSD1677 palette has a level");
+assert(
+  validateControllerProfile({
+    ...ssd1677Profile,
+    levelPalettes: [firstSsdPalette, firstSsdPalette],
+  }).some(
+    (diagnostic) => diagnostic.code === "profile.duplicateLevelPaletteId",
+  ),
+  "profile validator catches duplicate palette ids",
+);
+assert(
+  validateControllerProfile({
+    ...ssd1677Profile,
+    levelPalettes: [
+      {
+        ...firstSsdPalette,
+        levels: [firstSsdLevel, firstSsdLevel],
+      },
+    ],
+  }).some((diagnostic) => diagnostic.code === "profile.duplicateLevelRawCode"),
+  "profile validator catches duplicate level raw codes",
+);
+
 const waveform: WaveformIR = {
   id: "minimal-ssd1677",
   storageModel: "ssdSharedTiming",

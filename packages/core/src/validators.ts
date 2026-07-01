@@ -509,7 +509,19 @@ export const validateControllerProfile = (
     }
   });
 
+  const levelPaletteIds = new Set<string>();
   profile.levelPalettes.forEach((palette, index) => {
+    if (levelPaletteIds.has(palette.id)) {
+      diagnostics.push(
+        error(
+          "profile.duplicateLevelPaletteId",
+          `duplicate level palette id: ${palette.id}`,
+          `levelPalettes.${index}.id`,
+        ),
+      );
+    }
+    levelPaletteIds.add(palette.id);
+
     if (palette.roles.length === 0) {
       diagnostics.push(
         error(
@@ -520,7 +532,19 @@ export const validateControllerProfile = (
       );
     }
 
+    const rawCodes = new Set<number>();
     palette.levels.forEach((level, levelIndex) => {
+      if (rawCodes.has(level.rawCode)) {
+        diagnostics.push(
+          error(
+            "profile.duplicateLevelRawCode",
+            `palette ${palette.id} has duplicate raw level ${level.rawCode}`,
+            `levelPalettes.${index}.levels.${levelIndex}.rawCode`,
+          ),
+        );
+      }
+      rawCodes.add(level.rawCode);
+
       if (level.paletteId !== palette.id) {
         diagnostics.push(
           error(
