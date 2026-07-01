@@ -252,6 +252,9 @@ export const validateSelectorContext = (
   const classIds = new Set<string>();
   const classKeys = new Set<string>();
   const boundClassIds = new Set<string>();
+  const bindingTrackIds = new Set(
+    context.trackBindings.map((binding) => binding.trackId),
+  );
 
   context.inputs.forEach((input, index) => {
     if (inputIds.has(input.id)) {
@@ -374,6 +377,16 @@ export const validateSelectorContext = (
       );
     }
     boundClassIds.add(binding.classId);
+
+    if (binding.aliasOf && !bindingTrackIds.has(binding.aliasOf)) {
+      diagnostics.push(
+        error(
+          "selector.unknownAliasTarget",
+          `track binding aliases unbound track: ${binding.aliasOf}`,
+          `trackBindings.${index}.aliasOf`,
+        ),
+      );
+    }
   });
 
   context.classes.forEach((selectorClass) => {

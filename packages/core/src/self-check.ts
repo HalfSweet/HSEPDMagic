@@ -148,6 +148,15 @@ assert(
   }).some((diagnostic) => diagnostic.code === "selector.invalidBit"),
   "selector validator catches invalid bit values",
 );
+assert(
+  validateSelectorContext({
+    ...ssdBwrTargetColorContext,
+    trackBindings: ssdBwrTargetColorContext.trackBindings.map((binding) =>
+      binding.aliasOf ? { ...binding, aliasOf: "missing.track" } : binding,
+    ),
+  }).some((diagnostic) => diagnostic.code === "selector.unknownAliasTarget"),
+  "selector validator catches unbound alias targets",
+);
 
 const firstSsdTrack = ssd1677Profile.trackDefinitions[0];
 if (!firstSsdTrack) {
