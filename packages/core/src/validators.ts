@@ -39,6 +39,7 @@ const encodedSpecials = new Set([
 ]);
 const storageModelValues = new Set(["ssdSharedTiming", "ucPerTrackStateTable"]);
 const payloadKindValues = new Set(["rawBytes", "cArray", "registerPayload"]);
+const trackRoleValues = new Set(["source", "vcom", "border", "vendorDefined"]);
 const rawArtifactKinds = new Set([
   "cArray",
   "binaryBlob",
@@ -787,6 +788,16 @@ export const validateControllerProfile = (
   });
 
   profile.trackDefinitions.forEach((track, index) => {
+    if (!trackRoleValues.has(track.role)) {
+      diagnostics.push(
+        error(
+          "profile.invalidTrackRole",
+          `track role is not supported: ${track.role}`,
+          `trackDefinitions.${index}.role`,
+        ),
+      );
+    }
+
     if (trackIds.has(track.id)) {
       diagnostics.push(
         error(
@@ -831,6 +842,18 @@ export const validateControllerProfile = (
         ),
       );
     }
+
+    palette.roles.forEach((role, roleIndex) => {
+      if (!trackRoleValues.has(role)) {
+        diagnostics.push(
+          error(
+            "profile.invalidPaletteRole",
+            `palette role is not supported: ${role}`,
+            `levelPalettes.${index}.roles.${roleIndex}`,
+          ),
+        );
+      }
+    });
 
     const rawCodes = new Set<number>();
     palette.levels.forEach((level, levelIndex) => {

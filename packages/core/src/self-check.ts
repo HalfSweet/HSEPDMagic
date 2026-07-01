@@ -183,6 +183,18 @@ assert(
     trackDefinitions: [
       {
         ...firstSsdTrack,
+        role: "bogus" as unknown as "source",
+      },
+    ],
+  }).some((diagnostic) => diagnostic.code === "profile.invalidTrackRole"),
+  "profile validator catches invalid track roles",
+);
+assert(
+  validateControllerProfile({
+    ...ssd1677Profile,
+    trackDefinitions: [
+      {
+        ...firstSsdTrack,
         paletteId: "missing.palette",
       },
     ],
@@ -196,6 +208,18 @@ const firstSsdLevel = firstSsdPalette.levels[0];
 assert(firstSsdLevel !== undefined, "SSD1677 palette has a level");
 const ssdRawLayout = ssd1677Profile.rawByteLayout;
 assert(ssdRawLayout !== undefined, "SSD1677 profile has a raw layout");
+assert(
+  validateControllerProfile({
+    ...ssd1677Profile,
+    levelPalettes: [
+      {
+        ...firstSsdPalette,
+        roles: ["bogus" as unknown as "source"],
+      },
+    ],
+  }).some((diagnostic) => diagnostic.code === "profile.invalidPaletteRole"),
+  "profile validator catches invalid palette roles",
+);
 assert(
   validateControllerProfile({
     ...ssd1677Profile,
