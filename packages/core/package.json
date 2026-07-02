@@ -11,16 +11,16 @@
     }
   },
   "files": [
-    "dist",
-    "!dist/self-check.*"
+    "dist"
   ],
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.json",
-    "lint": "eslint src --max-warnings=0",
-    "test": "pnpm build && node dist/self-check.js",
+    "lint": "eslint src test --max-warnings=0",
+    "test": "vitest run --typecheck",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "devDependencies": {
-    "typescript": "^5"
+    "typescript": "^5",
+    "vitest": "^4.1.9"
   }
 }
