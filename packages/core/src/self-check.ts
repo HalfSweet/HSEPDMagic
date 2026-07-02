@@ -466,6 +466,21 @@ assert(
   ).some((diagnostic) => diagnostic.code === "waveform.trackRawNameMismatch"),
   "waveform validator catches raw track name mismatches",
 );
+assert(
+  validateWaveformWithProfile(
+    {
+      ...waveform,
+      tracks: [
+        {
+          ...firstWaveformTrack,
+          role: "bogus" as unknown as typeof firstWaveformTrack.role,
+        },
+      ],
+    },
+    ssd1677Profile,
+  ).some((diagnostic) => diagnostic.code === "waveform.invalidTrackRole"),
+  "waveform validator catches invalid track roles",
+);
 const customSourcePalette = {
   ...firstSsdPalette,
   id: "custom.source",

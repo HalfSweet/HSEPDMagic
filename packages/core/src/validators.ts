@@ -706,6 +706,16 @@ export const validateWaveformWithProfile = (
     }
     waveformTrackIds.add(track.id);
 
+    if (!trackRoleValues.has(track.role)) {
+      diagnostics.push(
+        error(
+          "waveform.invalidTrackRole",
+          `track role is not supported: ${track.role}`,
+          `tracks.${index}.role`,
+        ),
+      );
+    }
+
     if (!definition) {
       diagnostics.push(
         error(
