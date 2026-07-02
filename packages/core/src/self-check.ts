@@ -28,6 +28,7 @@ import {
   validateRawArtifactWithProfile,
   validateSelectorContext,
   validateWaveformWithProfile,
+  ValidationError,
 } from "./validators.js";
 
 const assert: (condition: boolean, message: string) => asserts condition = (
@@ -112,6 +113,27 @@ assert(
     storageModels: ["ssdSharedTiming", "ssdSharedTiming"],
   }).some((diagnostic) => diagnostic.code === "profile.duplicateStorageModel"),
   "profile validator catches duplicate storage models",
+);
+assert(
+  (() => {
+    try {
+      assertNoErrors(
+        validateControllerProfile({
+          ...ssd1677Profile,
+          storageModels: ["ssdSharedTiming", "ssdSharedTiming"],
+        }),
+      );
+      return false;
+    } catch (caught) {
+      return (
+        caught instanceof ValidationError &&
+        caught.diagnostics.some(
+          (diagnostic) => diagnostic.code === "profile.duplicateStorageModel",
+        )
+      );
+    }
+  })(),
+  "validation errors expose structured diagnostics",
 );
 assert(
   validateControllerProfile({

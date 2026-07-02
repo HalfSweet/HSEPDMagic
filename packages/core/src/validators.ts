@@ -2016,6 +2016,24 @@ export const validateProjectWithProfile = (
   return diagnostics;
 };
 
+export class ValidationError extends Error {
+  readonly diagnostics: readonly ValidationDiagnostic[];
+
+  constructor(diagnostics: readonly ValidationDiagnostic[]) {
+    const firstError = diagnostics.find(
+      (diagnostic) => diagnostic.severity === "error",
+    );
+
+    super(
+      firstError
+        ? `${firstError.code}: ${firstError.message}`
+        : "validation failed",
+    );
+    this.name = "ValidationError";
+    this.diagnostics = diagnostics;
+  }
+}
+
 export const assertNoErrors = (
   diagnostics: readonly ValidationDiagnostic[],
 ): void => {
@@ -2024,6 +2042,6 @@ export const assertNoErrors = (
   );
 
   if (firstError) {
-    throw new Error(`${firstError.code}: ${firstError.message}`);
+    throw new ValidationError(diagnostics);
   }
 };
