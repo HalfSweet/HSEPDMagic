@@ -1,6 +1,7 @@
 import {
   assertNoErrors,
   findPayloadLayout,
+  validateControllerProfile,
   validateRawArtifactWithProfile,
   validateWaveformWithProfile,
 } from "./validators.js";
@@ -498,6 +499,8 @@ export const encodeWaveformPayload = (
   profile: ControllerProfile,
   layoutId: string,
 ): RawArtifact => {
+  assertNoErrors(validateControllerProfile(profile));
+
   const layout = findPayloadLayout(profile, layoutId);
 
   if (!layout) {

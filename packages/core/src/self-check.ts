@@ -1142,6 +1142,35 @@ assert(
   (() => {
     try {
       encodeWaveformPayload(
+        "uc8179-lutkw-bad-profile",
+        uc8179KwWaveform,
+        {
+          ...uc8179Profile,
+          payloadLayouts: [
+            firstUcLayout,
+            {
+              ...secondUcLayout,
+              commandByte: firstUcLayoutCommandByte,
+            },
+            ...(uc8179Profile.payloadLayouts?.slice(2) ?? []),
+          ],
+        },
+        "uc8179.lutkw",
+      );
+      return false;
+    } catch (caught) {
+      return (
+        caught instanceof Error &&
+        caught.message.startsWith("profile.duplicatePayloadLayoutCommandByte")
+      );
+    }
+  })(),
+  "UC8179 waveform encoder rejects invalid profiles",
+);
+assert(
+  (() => {
+    try {
+      encodeWaveformPayload(
         "uc8179-lutkw-special-frame",
         {
           ...uc8179KwWaveform,
