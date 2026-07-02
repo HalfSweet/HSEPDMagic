@@ -206,12 +206,12 @@ const validateRawByteLayoutShape = (
       !Number.isInteger(range.offset) ||
       !Number.isInteger(range.length) ||
       range.offset < 0 ||
-      range.length < 0
+      range.length <= 0
     ) {
       diagnostics.push(
         error(
           "profile.invalidByteRange",
-          `byte range ${range.label} must use non-negative integer offset and length`,
+          `byte range ${range.label} must use a non-negative integer offset and positive integer length`,
           `${path}.byteRanges.${index}`,
         ),
       );
@@ -1550,12 +1550,12 @@ export const validateRawArtifactWithProfile = (
       !Number.isInteger(range.offset) ||
       !Number.isInteger(range.length) ||
       range.offset < 0 ||
-      range.length < 0
+      range.length <= 0
     ) {
       diagnostics.push(
         error(
           "codec.invalidByteRange",
-          `byte range ${range.label} must use non-negative integer offset and length`,
+          `byte range ${range.label} must use a non-negative integer offset and positive integer length`,
           `byteRanges.${index}`,
         ),
       );
@@ -1672,12 +1672,12 @@ export const validateRawArtifactWithProfile = (
       !Number.isInteger(range.offset) ||
       !Number.isInteger(range.length) ||
       range.offset < 0 ||
-      range.length < 0
+      range.length <= 0
     ) {
       diagnostics.push(
         error(
           "codec.invalidByteRange",
-          `byte range ${range.label} must use non-negative integer offset and length`,
+          `byte range ${range.label} must use a non-negative integer offset and positive integer length`,
           `rawByteLayout.byteRanges.${index}`,
         ),
       );

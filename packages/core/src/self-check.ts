@@ -439,6 +439,16 @@ assert(
   ),
   "profile validator catches duplicate byte range labels",
 );
+assert(
+  validateControllerProfile({
+    ...ssd1677Profile,
+    rawByteLayout: {
+      ...ssdRawLayout,
+      byteRanges: [{ label: "empty", offset: 0, length: 0 }],
+    },
+  }).some((diagnostic) => diagnostic.code === "profile.invalidByteRange"),
+  "profile validator catches empty byte ranges",
+);
 const firstUcLayout = uc8179Profile.payloadLayouts?.[0];
 assert(firstUcLayout !== undefined, "UC8179 profile has payload layouts");
 const secondUcLayout = uc8179Profile.payloadLayouts?.[1];
@@ -1552,6 +1562,16 @@ assert(
     layoutProfile,
   ).some((diagnostic) => diagnostic.code === "codec.duplicateByteRangeLabel"),
   "raw artifact validator catches duplicate byte range labels",
+);
+assert(
+  validateRawArtifactWithProfile(
+    {
+      ...decoded.rawArtifact,
+      byteRanges: [{ label: "empty", offset: 0, length: 0 }],
+    },
+    layoutProfile,
+  ).some((diagnostic) => diagnostic.code === "codec.invalidByteRange"),
+  "raw artifact validator catches empty byte ranges",
 );
 assert(
   validateRawArtifactWithProfile(
