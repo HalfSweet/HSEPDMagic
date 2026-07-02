@@ -784,6 +784,20 @@ export const validateWaveformWithProfile = (
             `tracks.${index}.states.${stateIndex}.levelSelection.${levelIndex}`,
           ),
         );
+        if (
+          waveform.storageModel === "ucPerTrackStateTable" &&
+          (!Number.isInteger(level.rawCode) ||
+            level.rawCode < 0 ||
+            level.rawCode > 3)
+        ) {
+          diagnostics.push(
+            error(
+              "waveform.ucLevelRawCode",
+              `UC state ${stateIndex} level ${levelIndex} raw code must fit 2 bits: ${level.rawCode}`,
+              `tracks.${index}.states.${stateIndex}.levelSelection.${levelIndex}.rawCode`,
+            ),
+          );
+        }
       });
 
       if (

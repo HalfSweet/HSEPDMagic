@@ -694,6 +694,52 @@ assert(
   ).some((diagnostic) => diagnostic.code === "waveform.invalidLevelKind"),
   "waveform validator catches invalid level kinds",
 );
+const uc8179WideLevelProfile = {
+  ...uc8179Profile,
+  levelPalettes: uc8179Profile.levelPalettes.map((palette) =>
+    palette.id === uc8179KwTrack.levelPaletteId
+      ? {
+          ...palette,
+          levels: [
+            ...palette.levels,
+            {
+              ...uc8179KwLevel,
+              rawCode: 4,
+              displayName: "UC8179 source code 4",
+            },
+          ],
+        }
+      : palette,
+  ),
+};
+assert(
+  validateWaveformWithProfile(
+    {
+      ...uc8179KwWaveform,
+      tracks: [
+        {
+          ...uc8179KwTrack,
+          states: [
+            {
+              ...uc8179KwState,
+              levelSelection: [
+                {
+                  ...uc8179KwLevel,
+                  rawCode: 4,
+                  displayName: "UC8179 source code 4",
+                },
+                ...uc8179KwState.levelSelection.slice(1),
+              ],
+            },
+            ...uc8179KwStates.slice(1),
+          ],
+        },
+      ],
+    },
+    uc8179WideLevelProfile,
+  ).some((diagnostic) => diagnostic.code === "waveform.ucLevelRawCode"),
+  "waveform validator catches UC level codes wider than 2 bits",
+);
 assert(
   validateWaveformWithProfile(
     {
