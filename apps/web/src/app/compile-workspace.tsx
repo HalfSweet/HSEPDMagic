@@ -6,6 +6,7 @@ import {
   FileCode2,
   Play,
   RefreshCcw,
+  Table2,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 
@@ -33,6 +34,18 @@ interface CompileArtifactExport {
   readonly bytes: readonly number[];
   readonly cIdentifier: string;
   readonly cArray: string;
+}
+
+interface CompileTrace {
+  readonly path: string;
+  readonly byteOffset: number;
+  readonly bitRange?: readonly [number, number];
+}
+
+interface CompileImportReport {
+  readonly id: string;
+  readonly layoutId?: string;
+  readonly traces: readonly CompileTrace[];
 }
 
 interface CompileWorkspaceProps {
@@ -140,6 +153,61 @@ const optionalNumber = (
   return typeof value === "number" ? value : undefined;
 };
 
+const bitRangeFromUnknown = (
+  value: unknown,
+): readonly [number, number] | undefined => {
+  if (
+    Array.isArray(value) &&
+    value.length === 2 &&
+    value.every((entry) => typeof entry === "number")
+  ) {
+    return [value[0], value[1]];
+  }
+
+  return undefined;
+};
+
+const compileTraceFromUnknown = (value: unknown): CompileTrace => {
+  if (!isRecord(value)) {
+    throw new Error("compile trace must be an object");
+  }
+
+  const path = optionalString(value, "path");
+  const byteOffset = optionalNumber(value, "byteOffset");
+  const bitRange = bitRangeFromUnknown(value.bitRange);
+
+  if (!path || byteOffset === undefined) {
+    throw new Error("compile trace is missing required fields");
+  }
+
+  return {
+    path,
+    byteOffset,
+    ...(bitRange ? { bitRange } : {}),
+  };
+};
+
+const compileImportFromUnknown = (value: unknown): CompileImportReport => {
+  if (!isRecord(value)) {
+    throw new Error("compile import must be an object");
+  }
+
+  const id = optionalString(value, "id");
+  const traces = value.traces;
+
+  if (!id || !Array.isArray(traces)) {
+    throw new Error("compile import is missing required fields");
+  }
+
+  return {
+    id,
+    ...(optionalString(value, "layoutId") !== undefined
+      ? { layoutId: optionalString(value, "layoutId") }
+      : {}),
+    traces: traces.map(compileTraceFromUnknown),
+  };
+};
+
 const compileExportFromUnknown = (value: unknown): CompileArtifactExport => {
   if (!isRecord(value)) {
     throw new Error("compile export must be an object");
@@ -179,6 +247,12 @@ const commandLabel = (commandByte: number | undefined): string =>
     ? "-"
     : `0x${commandByte.toString(16).padStart(2, "0").toUpperCase()}`;
 
+const byteOffsetLabel = (byteOffset: number): string =>
+  `0x${byteOffset.toString(16).padStart(2, "0")}`;
+
+const bitRangeLabel = (bitRange: readonly [number, number] | undefined) =>
+  bitRange ? `${bitRange[0]}..${bitRange[1]}` : "-";
+
 export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
   const firstProfile = profiles[0];
   const firstLayout = firstProfile?.layouts[0];
@@ -188,6 +262,7 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
     firstProfile ? samplePayload(firstProfile, firstLayout) : "",
   );
   const [exports, setExports] = useState<readonly CompileArtifactExport[]>([]);
+  const [imports, setImports] = useState<readonly CompileImportReport[]>([]);
   const [error, setError] = useState<string | undefined>();
   const [isCompiling, setIsCompiling] = useState(false);
 
@@ -202,6 +277,8 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
     [layoutId, selectedProfile],
   );
   const selectedExport = exports[0];
+  const selectedImport = imports[0];
+  const visibleTraces = selectedImport?.traces.slice(0, 64) ?? [];
 
   if (!selectedProfile || !selectedLayout) {
     return null;
@@ -210,6 +287,7 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
   const resetSample = (profile = selectedProfile, layout = selectedLayout) => {
     setPayloadSource(samplePayload(profile, layout));
     setExports([]);
+    setImports([]);
     setError(undefined);
   };
 
@@ -237,6 +315,7 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
     setIsCompiling(true);
     setError(undefined);
     setExports([]);
+    setImports([]);
 
     try {
       const response = await fetch("/api/compile", {
@@ -277,7 +356,13 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
         throw new Error("compile response is missing exports");
       }
 
+      const nextImports = json.imports;
+      if (!Array.isArray(nextImports)) {
+        throw new Error("compile response is missing imports");
+      }
+
       setExports(nextExports.map(compileExportFromUnknown));
+      setImports(nextImports.map(compileImportFromUnknown));
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "compile failed");
     } finally {
@@ -362,6 +447,7 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
               onChange={(event) => {
                 setPayloadSource(event.target.value);
                 setExports([]);
+                setImports([]);
                 setError(undefined);
               }}
               spellCheck={false}
@@ -414,6 +500,52 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
               className="min-h-80 resize-y rounded-md border border-zinc-300 bg-zinc-50 p-3 font-mono text-xs leading-5 text-zinc-900 outline-none"
             />
           </label>
+
+          <div className="overflow-hidden rounded-md border border-zinc-200 bg-white">
+            <div className="flex items-center justify-between gap-3 border-b border-zinc-200 bg-zinc-50 px-3 py-2">
+              <div className="flex items-center gap-2 text-sm font-semibold text-zinc-800">
+                <Table2 className="size-4 text-amber-700" />
+                Byte Inspector
+              </div>
+              <span className="font-mono text-xs text-zinc-500">
+                {selectedImport
+                  ? `${selectedImport.traces.length} traces`
+                  : "idle"}
+              </span>
+            </div>
+            <div className="max-h-72 overflow-auto">
+              {visibleTraces.length > 0 ? (
+                <table className="w-full text-left text-xs">
+                  <thead className="sticky top-0 bg-white text-zinc-500">
+                    <tr>
+                      <th className="px-3 py-2 font-medium">Byte</th>
+                      <th className="px-3 py-2 font-medium">Bits</th>
+                      <th className="px-3 py-2 font-medium">IR path</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-100 font-mono">
+                    {visibleTraces.map((trace, index) => (
+                      <tr key={`${trace.path}-${trace.byteOffset}-${index}`}>
+                        <td className="whitespace-nowrap px-3 py-2 text-zinc-950">
+                          {byteOffsetLabel(trace.byteOffset)}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2 text-zinc-600">
+                          {bitRangeLabel(trace.bitRange)}
+                        </td>
+                        <td className="px-3 py-2 text-zinc-700">
+                          {trace.path}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <div className="p-3 font-mono text-xs text-zinc-500">
+                  compile to inspect decoded byte mappings
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       </div>
     </section>
