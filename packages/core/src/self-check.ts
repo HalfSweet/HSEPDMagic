@@ -289,6 +289,10 @@ const firstSsdTrack = ssd1677Profile.trackDefinitions[0];
 if (!firstSsdTrack) {
   throw new Error("SSD1677 profile has at least one track");
 }
+const secondSsdTrack = ssd1677Profile.trackDefinitions[1];
+if (!secondSsdTrack) {
+  throw new Error("SSD1677 profile has at least two tracks");
+}
 
 assert(
   validateControllerProfile({
@@ -301,6 +305,16 @@ assert(
     ],
   }).some((diagnostic) => diagnostic.code === "profile.invalidTrackRole"),
   "profile validator catches invalid track roles",
+);
+assert(
+  validateControllerProfile({
+    ...ssd1677Profile,
+    trackDefinitions: [
+      firstSsdTrack,
+      { ...secondSsdTrack, rawName: firstSsdTrack.rawName },
+    ],
+  }).some((diagnostic) => diagnostic.code === "profile.duplicateTrackRawName"),
+  "profile validator catches duplicate track raw names",
 );
 assert(
   validateControllerProfile({

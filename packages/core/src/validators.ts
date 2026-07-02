@@ -1062,6 +1062,7 @@ export const validateControllerProfile = (
 ): ValidationDiagnostic[] => {
   const diagnostics: ValidationDiagnostic[] = [];
   const trackIds = new Set<string>();
+  const trackRawNames = new Set<string>();
   const paletteIds = new Set(
     profile.levelPalettes.map((palette) => palette.id),
   );
@@ -1153,6 +1154,17 @@ export const validateControllerProfile = (
       );
     }
     trackIds.add(track.id);
+
+    if (trackRawNames.has(track.rawName)) {
+      diagnostics.push(
+        error(
+          "profile.duplicateTrackRawName",
+          `duplicate track raw name: ${track.rawName}`,
+          `trackDefinitions.${index}.rawName`,
+        ),
+      );
+    }
+    trackRawNames.add(track.rawName);
 
     if (!paletteIds.has(track.paletteId)) {
       diagnostics.push(
