@@ -7,11 +7,13 @@ import {
   parseCArray,
   parseProjectJson,
   projectFromPayloads,
+  ValidationError,
 } from "@hsepdmagic/core";
 import type {
   CompileProjectExportOptions,
   PayloadKind,
   ProjectPayloadInput,
+  ValidationDiagnostic,
 } from "@hsepdmagic/core";
 
 export const runtime = "nodejs";
@@ -25,6 +27,21 @@ const payloadKinds = new Set<PayloadKind>([
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+class CompileApiError extends Error {
+  readonly diagnostic: ValidationDiagnostic;
+
+  constructor(code: string, message: string, path?: string) {
+    super(message);
+    this.name = "CompileApiError";
+    this.diagnostic = {
+      severity: "error",
+      code,
+      message,
+      ...(path ? { path } : {}),
+    };
+  }
+}
+
 const optionalString = (
   record: Record<string, unknown>,
   key: string,
@@ -35,7 +52,11 @@ const optionalString = (
     return undefined;
   }
   if (typeof value !== "string") {
-    throw new Error(`${key} must be a string`);
+    throw new CompileApiError(
+      "request.invalidString",
+      `${key} must be a string`,
+      key,
+    );
   }
 
   return value;
@@ -54,7 +75,11 @@ const optionalStringArray = (
     !Array.isArray(value) ||
     value.some((entry) => typeof entry !== "string")
   ) {
-    throw new Error(`${key} must be a string array`);
+    throw new CompileApiError(
+      "request.invalidStringArray",
+      `${key} must be a string array`,
+      key,
+    );
   }
 
   return value;
@@ -70,7 +95,11 @@ const optionalPositiveInteger = (
     return undefined;
   }
   if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) {
-    throw new Error(`${key} must be a positive integer`);
+    throw new CompileApiError(
+      "request.invalidPositiveInteger",
+      `${key} must be a positive integer`,
+      key,
+    );
   }
 
   return value;
@@ -88,7 +117,11 @@ const payloadKind = (
     return value as PayloadKind;
   }
 
-  throw new Error(`payloadKind is not supported: ${String(value)}`);
+  throw new CompileApiError(
+    "request.unsupportedPayloadKind",
+    `payloadKind is not supported: ${String(value)}`,
+    "payloadKind",
+  );
 };
 
 const payloadBytes = (record: Record<string, unknown>): readonly number[] => {
@@ -102,12 +135,18 @@ const payloadBytes = (record: Record<string, unknown>): readonly number[] => {
     return record.bytes;
   }
 
-  throw new Error("payload must include bytes or cArray");
+  throw new CompileApiError(
+    "request.missingPayloadBytes",
+    "payload must include bytes or cArray",
+  );
 };
 
 const payloadInput = (value: unknown): ProjectPayloadInput => {
   if (!isRecord(value)) {
-    throw new Error("payload must be an object");
+    throw new CompileApiError(
+      "request.invalidPayload",
+      "payload must be an object",
+    );
   }
 
   const id = optionalString(value, "id");
@@ -116,7 +155,11 @@ const payloadInput = (value: unknown): ProjectPayloadInput => {
   const displayName = optionalString(value, "displayName");
   const selectorContextId = optionalString(value, "selectorContextId");
   if (!id) {
-    throw new Error("payload id is required");
+    throw new CompileApiError(
+      "request.missingPayloadId",
+      "payload id is required",
+      "id",
+    );
   }
 
   const kind = payloadKind(value);
@@ -139,7 +182,10 @@ const compileOptions = (
     return undefined;
   }
   if (!isRecord(value)) {
-    throw new Error("options must be an object");
+    throw new CompileApiError(
+      "request.invalidOptions",
+      "options must be an object",
+    );
   }
 
   const waveformSetId = optionalString(value, "waveformSetId");
@@ -162,17 +208,28 @@ export const POST = async (request: Request) => {
     const body: unknown = await request.json();
 
     if (!isRecord(body)) {
-      throw new Error("request body must be an object");
+      throw new CompileApiError(
+        "request.invalidBody",
+        "request body must be an object",
+      );
     }
 
     const profileId = optionalString(body, "profileId");
     if (!profileId) {
-      throw new Error("profileId is required");
+      throw new CompileApiError(
+        "request.missingProfileId",
+        "profileId is required",
+        "profileId",
+      );
     }
 
     const profile = getProfile(profileId);
     if (!profile) {
-      throw new Error(`unknown profile: ${profileId}`);
+      throw new CompileApiError(
+        "request.unknownProfile",
+        `unknown profile: ${profileId}`,
+        "profileId",
+      );
     }
 
     const payloadInputs = Array.isArray(body.payloads)
@@ -188,7 +245,10 @@ export const POST = async (request: Request) => {
             : undefined;
 
     if (!project) {
-      throw new Error("request must include projectJson, project, or payloads");
+      throw new CompileApiError(
+        "request.missingCompileInput",
+        "request must include projectJson, project, or payloads",
+      );
     }
 
     const imports =
@@ -220,9 +280,24 @@ export const POST = async (request: Request) => {
       ),
     });
   } catch (caught) {
+    const diagnostics =
+      caught instanceof ValidationError
+        ? caught.diagnostics
+        : caught instanceof CompileApiError
+          ? [caught.diagnostic]
+          : [
+              {
+                severity: "error" as const,
+                code: "compile.failed",
+                message:
+                  caught instanceof Error ? caught.message : "compile failed",
+              },
+            ];
+
     return NextResponse.json(
       {
-        error: caught instanceof Error ? caught.message : "compile failed",
+        error: diagnostics[0]?.message ?? "compile failed",
+        diagnostics,
       },
       { status: 400 },
     );
