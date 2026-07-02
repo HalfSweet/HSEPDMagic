@@ -759,6 +759,16 @@ export const validateWaveformWithProfile = (
         );
       }
       rawCodes.add(level.rawCode);
+
+      if (level.paletteId !== palette.id) {
+        diagnostics.push(
+          error(
+            "waveform.levelPaletteMismatch",
+            `level ${level.displayName} belongs to ${level.paletteId}, expected ${palette.id}`,
+            `levelPalettes.${index}.levels.${levelIndex}.paletteId`,
+          ),
+        );
+      }
     });
   });
 
