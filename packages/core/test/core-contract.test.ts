@@ -47,7 +47,7 @@ const assert: (condition: boolean, message: string) => asserts condition = (
   }
 };
 
-test("core codecs, validators, and project workflow", () => {
+test("core public API contract covers codecs, validators, and project workflow", () => {
   const bytes = parseCArray(`
   const unsigned char lut[3] = {
     0x00, 17, 255 // comment
