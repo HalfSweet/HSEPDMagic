@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import {
   compileProjectExports,
+  decodeRawPayload,
   getProfile,
   parseCArray,
   parseProjectJson,
@@ -174,22 +175,44 @@ export const POST = async (request: Request) => {
       throw new Error(`unknown profile: ${profileId}`);
     }
 
+    const payloadInputs = Array.isArray(body.payloads)
+      ? body.payloads.map(payloadInput)
+      : undefined;
     const project =
       typeof body.projectJson === "string"
         ? parseProjectJson(body.projectJson, profile)
         : body.project !== undefined
           ? parseProjectJson(JSON.stringify(body.project), profile)
-          : Array.isArray(body.payloads)
-            ? projectFromPayloads(profile, body.payloads.map(payloadInput))
+          : payloadInputs
+            ? projectFromPayloads(profile, payloadInputs)
             : undefined;
 
     if (!project) {
       throw new Error("request must include projectJson, project, or payloads");
     }
 
+    const imports =
+      payloadInputs?.map((input) => {
+        const decoded = decodeRawPayload(
+          input.id,
+          profile,
+          input.bytes,
+          input.payloadKind ?? "registerPayload",
+          input.layoutId,
+        );
+
+        return {
+          id: input.id,
+          ...(input.layoutId ? { layoutId: input.layoutId } : {}),
+          diagnostics: decoded.diagnostics,
+          traces: decoded.traces,
+        };
+      }) ?? [];
+
     return NextResponse.json({
       profileId: profile.id,
       project,
+      imports,
       exports: compileProjectExports(
         project,
         profile,
