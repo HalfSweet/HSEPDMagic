@@ -601,6 +601,21 @@ assert(
   validateProjectWithProfile(
     {
       ...project,
+      waveformSets: [
+        {
+          ...firstProjectSet,
+          temperatureTag: { label: "hot-to-cold", lower: 10, upper: 0 },
+        },
+      ],
+    },
+    ssd1677Profile,
+  ).some((diagnostic) => diagnostic.code === "project.temperatureRangeOrder"),
+  "project validator catches inverted temperature ranges",
+);
+assert(
+  validateProjectWithProfile(
+    {
+      ...project,
       selectorContexts: [
         {
           ...ssdBwrTargetColorContext,

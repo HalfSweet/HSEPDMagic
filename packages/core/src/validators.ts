@@ -7,6 +7,7 @@ import type {
   RawArtifact,
   RawByteLayout,
   SelectorContext,
+  TemperatureTag,
   ValidationDiagnostic,
   WaveformIR,
 } from "./schema.js";
@@ -318,6 +319,61 @@ const rawByteLayoutForArtifact = (
   }
 
   return undefined;
+};
+
+const validateTemperatureTag = (
+  tag: TemperatureTag,
+  path: string,
+): ValidationDiagnostic[] => {
+  const diagnostics: ValidationDiagnostic[] = [];
+
+  if (tag.label.trim() === "") {
+    diagnostics.push(
+      error(
+        "project.emptyTemperatureLabel",
+        "temperature tag label must not be empty",
+        `${path}.label`,
+      ),
+    );
+  }
+
+  if (tag.lower !== undefined && !Number.isFinite(tag.lower)) {
+    diagnostics.push(
+      error(
+        "project.invalidTemperatureBound",
+        `temperature lower bound must be finite: ${tag.lower}`,
+        `${path}.lower`,
+      ),
+    );
+  }
+
+  if (tag.upper !== undefined && !Number.isFinite(tag.upper)) {
+    diagnostics.push(
+      error(
+        "project.invalidTemperatureBound",
+        `temperature upper bound must be finite: ${tag.upper}`,
+        `${path}.upper`,
+      ),
+    );
+  }
+
+  if (
+    tag.lower !== undefined &&
+    tag.upper !== undefined &&
+    Number.isFinite(tag.lower) &&
+    Number.isFinite(tag.upper) &&
+    tag.lower > tag.upper
+  ) {
+    diagnostics.push(
+      error(
+        "project.temperatureRangeOrder",
+        `temperature lower bound ${tag.lower} exceeds upper bound ${tag.upper}`,
+        path,
+      ),
+    );
+  }
+
+  return diagnostics;
 };
 
 export const validateSelectorContext = (
@@ -1536,6 +1592,15 @@ export const validateProjectWithProfile = (
       );
     }
     waveformSetIds.add(set.id);
+
+    if (set.temperatureTag) {
+      diagnostics.push(
+        ...validateTemperatureTag(
+          set.temperatureTag,
+          `waveformSets.${index}.temperatureTag`,
+        ),
+      );
+    }
 
     if (
       set.selectorContextId !== undefined &&
