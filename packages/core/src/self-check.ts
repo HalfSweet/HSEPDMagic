@@ -199,6 +199,24 @@ assert(
 assert(
   validateSelectorContext({
     ...ssdBwrTargetColorContext,
+    trackBindings: ssdBwrTargetColorContext.trackBindings.map(
+      (binding, index) =>
+        index === 1
+          ? {
+              ...binding,
+              trackId: firstSelectorBinding.trackId,
+              rawTrackName: firstSelectorBinding.rawTrackName,
+            }
+          : binding,
+    ),
+  }).some(
+    (diagnostic) => diagnostic.code === "selector.duplicateTrackBindingTrack",
+  ),
+  "selector validator catches duplicate track bindings",
+);
+assert(
+  validateSelectorContext({
+    ...ssdBwrTargetColorContext,
     classes: [
       {
         ...firstSelectorClass,

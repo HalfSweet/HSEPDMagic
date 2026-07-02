@@ -385,6 +385,7 @@ export const validateSelectorContext = (
   const classIds = new Set<string>();
   const classKeys = new Set<string>();
   const boundClassIds = new Set<string>();
+  const boundTrackIds = new Set<string>();
   const bindingTrackIds = new Set(
     context.trackBindings.map((binding) => binding.trackId),
   );
@@ -549,6 +550,17 @@ export const validateSelectorContext = (
       );
     }
     boundClassIds.add(binding.classId);
+
+    if (boundTrackIds.has(binding.trackId)) {
+      diagnostics.push(
+        error(
+          "selector.duplicateTrackBindingTrack",
+          `track ${binding.trackId} is bound to multiple selector classes`,
+          `trackBindings.${index}.trackId`,
+        ),
+      );
+    }
+    boundTrackIds.add(binding.trackId);
 
     if (binding.aliasOf && !bindingTrackIds.has(binding.aliasOf)) {
       diagnostics.push(
