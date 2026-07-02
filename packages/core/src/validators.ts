@@ -1163,6 +1163,20 @@ export const validateControllerProfile = (
     diagnostics.push(...validateRawByteLayoutShape(layout, path));
   });
 
+  if (profile.storageModels.includes("ucPerTrackStateTable")) {
+    profile.trackDefinitions.forEach((track, index) => {
+      if (!payloadLayoutTrackIds.has(track.id)) {
+        diagnostics.push(
+          error(
+            "profile.missingUcPayloadLayout",
+            `UC track ${track.id} must have a payload layout`,
+            `trackDefinitions.${index}.id`,
+          ),
+        );
+      }
+    });
+  }
+
   return diagnostics;
 };
 

@@ -400,6 +400,16 @@ assert(
   ),
   "profile validator catches duplicate UC layout tracks",
 );
+assert(
+  validateControllerProfile({
+    ...uc8179Profile,
+    payloadLayouts: [
+      secondUcLayout,
+      ...(uc8179Profile.payloadLayouts?.slice(2) ?? []),
+    ],
+  }).some((diagnostic) => diagnostic.code === "profile.missingUcPayloadLayout"),
+  "profile validator catches missing UC layout tracks",
+);
 
 const waveform: WaveformIR = {
   id: "minimal-ssd1677",
