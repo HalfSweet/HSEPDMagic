@@ -8,6 +8,7 @@ import {
   assertNoErrors,
   findPayloadLayout,
   validateProjectWithProfile,
+  ValidationError,
 } from "./validators.js";
 import type {
   ControllerProfile,
@@ -15,6 +16,7 @@ import type {
   PayloadKind,
   PayloadLayout,
   RawArtifact,
+  ValidationDiagnostic,
   WaveformIR,
   WaveformSet,
 } from "./schema.js";
@@ -56,8 +58,37 @@ export interface RawArtifactExport {
   readonly cArray: string;
 }
 
+export interface CompileProjectArtifactsResult {
+  readonly artifacts: readonly RawArtifact[];
+  readonly diagnostics: readonly ValidationDiagnostic[];
+}
+
+export interface CompileProjectExportsResult {
+  readonly exports: readonly RawArtifactExport[];
+  readonly diagnostics: readonly ValidationDiagnostic[];
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+const hasErrors = (diagnostics: readonly ValidationDiagnostic[]): boolean =>
+  diagnostics.some((diagnostic) => diagnostic.severity === "error");
+
+const caughtDiagnostics = (
+  caught: unknown,
+): readonly ValidationDiagnostic[] => {
+  if (caught instanceof ValidationError) {
+    return caught.diagnostics;
+  }
+
+  return [
+    {
+      severity: "error",
+      code: "compile.failed",
+      message: caught instanceof Error ? caught.message : "compile failed",
+    },
+  ];
+};
 
 function assertProjectJsonShape(
   value: unknown,
@@ -238,6 +269,30 @@ export const compileProjectArtifacts = (
   });
 };
 
+export const compileProjectArtifactsResult = (
+  project: EpdLutProject,
+  profile: ControllerProfile,
+  options: CompileProjectOptions = {},
+): CompileProjectArtifactsResult => {
+  const diagnostics = validateProjectWithProfile(project, profile);
+
+  if (hasErrors(diagnostics)) {
+    return { artifacts: [], diagnostics };
+  }
+
+  try {
+    return {
+      artifacts: compileProjectArtifacts(project, profile, options),
+      diagnostics,
+    };
+  } catch (caught) {
+    return {
+      artifacts: [],
+      diagnostics: [...diagnostics, ...caughtDiagnostics(caught)],
+    };
+  }
+};
+
 export const exportRawArtifact = (
   artifact: RawArtifact,
   profile: ControllerProfile,
@@ -276,6 +331,39 @@ export const compileProjectExports = (
       ...(options.cColumns !== undefined ? { cColumns: options.cColumns } : {}),
     }),
   );
+
+export const compileProjectExportsResult = (
+  project: EpdLutProject,
+  profile: ControllerProfile,
+  options: CompileProjectExportOptions = {},
+): CompileProjectExportsResult => {
+  const result = compileProjectArtifactsResult(project, profile, options);
+
+  if (hasErrors(result.diagnostics)) {
+    return { exports: [], diagnostics: result.diagnostics };
+  }
+
+  try {
+    return {
+      exports: result.artifacts.map((artifact) =>
+        exportRawArtifact(artifact, profile, {
+          cIdentifier: cIdentifierFromId(
+            `${options.cIdentifierPrefix ?? ""}${artifact.id}`,
+          ),
+          ...(options.cColumns !== undefined
+            ? { cColumns: options.cColumns }
+            : {}),
+        }),
+      ),
+      diagnostics: result.diagnostics,
+    };
+  } catch (caught) {
+    return {
+      exports: [],
+      diagnostics: [...result.diagnostics, ...caughtDiagnostics(caught)],
+    };
+  }
+};
 
 export const formatProjectJson = (
   project: EpdLutProject,

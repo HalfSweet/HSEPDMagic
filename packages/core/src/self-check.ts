@@ -14,7 +14,9 @@ import {
 } from "./profiles.js";
 import {
   compileProjectArtifacts,
+  compileProjectArtifactsResult,
   compileProjectExports,
+  compileProjectExportsResult,
   exportRawArtifact,
   formatProjectJson,
   parseProjectJson,
@@ -1180,7 +1182,28 @@ const ssd1677Compiled = compileProjectArtifacts(
   ssd1677Project,
   ssd1677Profile,
 )[0];
+const ssd1677CompileResult = compileProjectArtifactsResult(
+  ssd1677Project,
+  ssd1677Profile,
+);
 assert(ssd1677Compiled !== undefined, "SSD1677 project compiler emits payload");
+assertNoErrors(ssd1677CompileResult.diagnostics);
+assert(
+  ssd1677CompileResult.artifacts.length === 1,
+  "SSD1677 project result compiler emits payload",
+);
+const missingLayoutResult = compileProjectArtifactsResult(
+  ssd1677Project,
+  ssd1677Profile,
+  { layoutIds: ["missing.layout"] },
+);
+assert(
+  missingLayoutResult.artifacts.length === 0 &&
+    missingLayoutResult.diagnostics.some(
+      (diagnostic) => diagnostic.code === "compile.failed",
+    ),
+  "project result compiler reports layout failures without throwing",
+);
 assert(
   encodeRawPayload(ssd1677Compiled, ssd1677Profile).join(",") ===
     ssd1677Bytes.join(","),
@@ -1694,8 +1717,27 @@ const uc8179CompiledExports = compileProjectExports(
   uc8179Profile,
   { cIdentifierPrefix: "demo-", cColumns: 6 },
 );
+const uc8179CompiledExportResult = compileProjectExportsResult(
+  uc8179Project,
+  uc8179Profile,
+  { cIdentifierPrefix: "demo-", cColumns: 6 },
+);
 const uc8179KwExport = uc8179CompiledExports.find(
   (artifact) => artifact.layoutId === "uc8179.lutkw",
+);
+assertNoErrors(uc8179CompiledExportResult.diagnostics);
+assert(
+  uc8179CompiledExportResult.exports.length === 2,
+  "project export result compiler emits exports",
+);
+assert(
+  compileProjectExportsResult(
+    { ...uc8179Project, profileId: "wrong-profile" },
+    uc8179Profile,
+  ).diagnostics.some(
+    (diagnostic) => diagnostic.code === "project.profileMismatch",
+  ),
+  "project export result compiler returns validation diagnostics",
 );
 assert(
   uc8179KwExport !== undefined &&
