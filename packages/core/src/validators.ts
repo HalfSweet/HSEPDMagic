@@ -732,6 +732,20 @@ export const validateWaveformWithProfile = (
       );
     }
     waveformPaletteIds.add(palette.id);
+
+    const rawCodes = new Set<number>();
+    palette.levels.forEach((level, levelIndex) => {
+      if (rawCodes.has(level.rawCode)) {
+        diagnostics.push(
+          error(
+            "waveform.duplicateLevelRawCode",
+            `palette ${palette.id} has duplicate raw level ${level.rawCode}`,
+            `levelPalettes.${index}.levels.${levelIndex}.rawCode`,
+          ),
+        );
+      }
+      rawCodes.add(level.rawCode);
+    });
   });
 
   const waveformTrackIds = new Set<string>();
