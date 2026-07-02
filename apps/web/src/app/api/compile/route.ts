@@ -11,6 +11,8 @@ import {
 } from "@hsepdmagic/core";
 import type {
   CompileProjectExportOptions,
+  ControllerProfile,
+  EpdLutProject,
   PayloadKind,
   ProjectPayloadInput,
   ValidationDiagnostic,
@@ -203,6 +205,24 @@ const compileOptions = (
   };
 };
 
+const importReports = (project: EpdLutProject, profile: ControllerProfile) =>
+  project.rawArtifacts.map((artifact) => {
+    const decoded = decodeRawPayload(
+      artifact.id,
+      profile,
+      artifact.bytes,
+      artifact.payloadKind,
+      artifact.layoutId,
+    );
+
+    return {
+      id: artifact.id,
+      ...(artifact.layoutId ? { layoutId: artifact.layoutId } : {}),
+      diagnostics: decoded.diagnostics,
+      traces: decoded.traces,
+    };
+  });
+
 export const POST = async (request: Request) => {
   try {
     const body: unknown = await request.json();
@@ -251,27 +271,12 @@ export const POST = async (request: Request) => {
       );
     }
 
-    const imports =
-      payloadInputs?.map((input) => {
-        const decoded = decodeRawPayload(
-          input.id,
-          profile,
-          input.bytes,
-          input.payloadKind ?? "registerPayload",
-          input.layoutId,
-        );
-
-        return {
-          id: input.id,
-          ...(input.layoutId ? { layoutId: input.layoutId } : {}),
-          diagnostics: decoded.diagnostics,
-          traces: decoded.traces,
-        };
-      }) ?? [];
+    const imports = importReports(project, profile);
 
     return NextResponse.json({
       profileId: profile.id,
       project,
+      diagnostics: imports.flatMap((entry) => entry.diagnostics),
       imports,
       exports: compileProjectExports(
         project,
