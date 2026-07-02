@@ -471,6 +471,18 @@ const waveform: WaveformIR = {
 };
 
 assertNoErrors(validateWaveformWithProfile(waveform, ssd1677Profile));
+assert(
+  validateWaveformWithProfile(
+    {
+      ...waveform,
+      levelPalettes: [firstSsdPalette, firstSsdPalette],
+    },
+    ssd1677Profile,
+  ).some(
+    (diagnostic) => diagnostic.code === "waveform.duplicateLevelPaletteId",
+  ),
+  "waveform validator catches duplicate palette ids",
+);
 const firstWaveformTrack = waveform.tracks[0];
 assert(firstWaveformTrack !== undefined, "minimal waveform has a track");
 assert(

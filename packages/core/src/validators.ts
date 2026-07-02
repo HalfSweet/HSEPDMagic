@@ -720,6 +720,20 @@ export const validateWaveformWithProfile = (
     );
   }
 
+  const waveformPaletteIds = new Set<string>();
+  waveform.levelPalettes.forEach((palette, index) => {
+    if (waveformPaletteIds.has(palette.id)) {
+      diagnostics.push(
+        error(
+          "waveform.duplicateLevelPaletteId",
+          `duplicate waveform level palette id: ${palette.id}`,
+          `levelPalettes.${index}.id`,
+        ),
+      );
+    }
+    waveformPaletteIds.add(palette.id);
+  });
+
   const waveformTrackIds = new Set<string>();
   waveform.tracks.forEach((track, index) => {
     const definition = profileTracks.get(track.id);
