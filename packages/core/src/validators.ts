@@ -733,6 +733,16 @@ export const validateWaveformWithProfile = (
     }
     waveformPaletteIds.add(palette.id);
 
+    if (palette.roles.length === 0) {
+      diagnostics.push(
+        error(
+          "waveform.paletteWithoutRoles",
+          `palette ${palette.id} must declare at least one track role`,
+          `levelPalettes.${index}.roles`,
+        ),
+      );
+    }
+
     palette.roles.forEach((role, roleIndex) => {
       if (!trackRoleValues.has(role)) {
         diagnostics.push(
