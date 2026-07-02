@@ -1293,6 +1293,7 @@ export const validateControllerProfile = (
 
   const payloadLayoutIds = new Set<string>();
   const payloadLayoutTrackIds = new Set<string>();
+  const payloadLayoutCommandBytes = new Set<number>();
   profile.payloadLayouts?.forEach((layout, index) => {
     const path = `payloadLayouts.${index}`;
 
@@ -1330,6 +1331,18 @@ export const validateControllerProfile = (
           `${path}.commandByte`,
         ),
       );
+    }
+    if (layout.commandByte !== undefined) {
+      if (payloadLayoutCommandBytes.has(layout.commandByte)) {
+        diagnostics.push(
+          error(
+            "profile.duplicatePayloadLayoutCommandByte",
+            `duplicate payload layout command byte: ${layout.commandByte}`,
+            `${path}.commandByte`,
+          ),
+        );
+      }
+      payloadLayoutCommandBytes.add(layout.commandByte);
     }
 
     if (layout.trackId && !trackIds.has(layout.trackId)) {

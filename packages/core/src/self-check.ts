@@ -430,6 +430,8 @@ const secondUcLayout = uc8179Profile.payloadLayouts?.[1];
 assert(secondUcLayout !== undefined, "UC8179 profile has multiple layouts");
 const firstUcLayoutTrackId = firstUcLayout.trackId;
 assert(firstUcLayoutTrackId !== undefined, "UC8179 layout has a track");
+const firstUcLayoutCommandByte = firstUcLayout.commandByte;
+assert(firstUcLayoutCommandByte !== undefined, "UC8179 layout has a command");
 assert(
   validateControllerProfile({
     ...uc8179Profile,
@@ -460,6 +462,23 @@ assert(
     (diagnostic) => diagnostic.code === "profile.duplicatePayloadLayoutTrack",
   ),
   "profile validator catches duplicate UC layout tracks",
+);
+assert(
+  validateControllerProfile({
+    ...uc8179Profile,
+    payloadLayouts: [
+      firstUcLayout,
+      {
+        ...secondUcLayout,
+        commandByte: firstUcLayoutCommandByte,
+      },
+      ...(uc8179Profile.payloadLayouts?.slice(2) ?? []),
+    ],
+  }).some(
+    (diagnostic) =>
+      diagnostic.code === "profile.duplicatePayloadLayoutCommandByte",
+  ),
+  "profile validator catches duplicate payload layout commands",
 );
 assert(
   validateControllerProfile({
