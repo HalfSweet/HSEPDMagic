@@ -1096,6 +1096,73 @@ assertNoErrors(
   ).diagnostics,
 );
 
+const ssd1677Bytes = Array(105).fill(0);
+for (let lut = 0; lut < 5; lut += 1) {
+  for (let group = 0; group < 10; group += 1) {
+    ssd1677Bytes[lut * 10 + group] = 0b00011011;
+  }
+}
+for (let group = 0; group < 10; group += 1) {
+  const offset = 50 + group * 5;
+  ssd1677Bytes[offset] = group + 1;
+  ssd1677Bytes[offset + 1] = group + 2;
+  ssd1677Bytes[offset + 2] = group + 3;
+  ssd1677Bytes[offset + 3] = group + 4;
+  ssd1677Bytes[offset + 4] = group + 5;
+}
+for (let index = 0; index < 5; index += 1) {
+  ssd1677Bytes[100 + index] = index + 1;
+}
+
+const ssd1677Payload = decodeRawPayload(
+  "ssd1677-lut",
+  ssd1677Profile,
+  ssd1677Bytes,
+  "registerPayload",
+  "ssd1677.writeLutRegister",
+);
+assertNoErrors(ssd1677Payload.diagnostics);
+assert(
+  ssd1677Payload.waveform !== undefined,
+  "SSD1677 decoder emits waveform IR",
+);
+assert(
+  ssd1677Payload.traces.some(
+    (trace) =>
+      trace.path === "waveform.tracks.0.phaseLevels.0" &&
+      trace.byteOffset === 0 &&
+      trace.bitRange?.join(",") === "6,7",
+  ),
+  "SSD1677 decoder traces packed phase levels",
+);
+assert(
+  ssd1677Payload.traces.some(
+    (trace) =>
+      trace.path === "waveform.sharedTiming.0.repeat" &&
+      trace.byteOffset === 54,
+  ),
+  "SSD1677 decoder traces timing repeat bytes",
+);
+const ssd1677Project = projectFromPayloads(ssd1677Profile, [
+  {
+    id: "ssd1677-lut",
+    bytes: ssd1677Bytes,
+    layoutId: "ssd1677.writeLutRegister",
+    waveformSetId: "ssd1677-imported",
+    selectorContextId: ssdBwrTargetColorContext.id,
+  },
+]);
+const ssd1677Compiled = compileProjectArtifacts(
+  ssd1677Project,
+  ssd1677Profile,
+)[0];
+assert(ssd1677Compiled !== undefined, "SSD1677 project compiler emits payload");
+assert(
+  encodeRawPayload(ssd1677Compiled, ssd1677Profile).join(",") ===
+    ssd1677Bytes.join(","),
+  "SSD1677 project compiler round-trips shared timing payload",
+);
+
 const uc8179KwBytes = Array.from({ length: 10 }, (_, state) => [
   0b00011011,
   state + 1,
