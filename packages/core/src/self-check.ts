@@ -498,6 +498,21 @@ assert(
   ).some((diagnostic) => diagnostic.code === "waveform.duplicateLevelRawCode"),
   "waveform validator catches duplicate level raw codes",
 );
+assert(
+  validateWaveformWithProfile(
+    {
+      ...waveform,
+      levelPalettes: [
+        {
+          ...firstSsdPalette,
+          levels: [{ ...firstSsdLevel, rawCode: 256 }],
+        },
+      ],
+    },
+    ssd1677Profile,
+  ).some((diagnostic) => diagnostic.code === "waveform.invalidLevelRawCode"),
+  "waveform validator catches invalid level raw codes",
+);
 const firstWaveformTrack = waveform.tracks[0];
 assert(firstWaveformTrack !== undefined, "minimal waveform has a track");
 assert(

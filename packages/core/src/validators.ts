@@ -735,6 +735,20 @@ export const validateWaveformWithProfile = (
 
     const rawCodes = new Set<number>();
     palette.levels.forEach((level, levelIndex) => {
+      if (
+        !Number.isInteger(level.rawCode) ||
+        level.rawCode < 0 ||
+        level.rawCode > 0xff
+      ) {
+        diagnostics.push(
+          error(
+            "waveform.invalidLevelRawCode",
+            `level raw code must be 0..255: ${level.rawCode}`,
+            `levelPalettes.${index}.levels.${levelIndex}.rawCode`,
+          ),
+        );
+      }
+
       if (rawCodes.has(level.rawCode)) {
         diagnostics.push(
           error(
