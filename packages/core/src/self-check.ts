@@ -1341,6 +1341,34 @@ assert(
   ).diagnostics.some((diagnostic) => diagnostic.code === "codec.payloadLength"),
   "UC8179 payload validator catches command/data length confusion",
 );
+const badProfileDecode = decodeRawPayload(
+  "uc8179-lutkw-bad-profile",
+  {
+    ...uc8179Profile,
+    payloadLayouts: [
+      firstUcLayout,
+      {
+        ...secondUcLayout,
+        commandByte: firstUcLayoutCommandByte,
+      },
+      ...(uc8179Profile.payloadLayouts?.slice(2) ?? []),
+    ],
+  },
+  uc8179KwBytes,
+  "registerPayload",
+  "uc8179.lutkw",
+);
+assert(
+  badProfileDecode.diagnostics.some(
+    (diagnostic) =>
+      diagnostic.code === "profile.duplicatePayloadLayoutCommandByte",
+  ),
+  "payload decoder reports invalid profiles",
+);
+assert(
+  badProfileDecode.waveform === undefined,
+  "payload decoder skips waveform IR for invalid profiles",
+);
 assert(
   decodeRawPayload(
     "uc8179-lutkw-wrong-kind",

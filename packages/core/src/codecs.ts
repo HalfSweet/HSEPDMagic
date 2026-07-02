@@ -366,7 +366,10 @@ export const decodeRawPayload = (
     bytes: normalized,
     ...(layout?.byteRanges ? { byteRanges: layout.byteRanges } : {}),
   };
-  const diagnostics = validateRawArtifactWithProfile(rawArtifact, profile);
+  const diagnostics = [
+    ...validateControllerProfile(profile),
+    ...validateRawArtifactWithProfile(rawArtifact, profile),
+  ];
   const hasErrors = diagnostics.some(
     (diagnostic) => diagnostic.severity === "error",
   );
