@@ -411,6 +411,16 @@ const packUcLevelSelection = (levels: readonly LevelRef[]): number => {
   }, 0);
 };
 
+const codegenRawByte = (value: EncodedNumber, path: string): number => {
+  if (value.special !== "none") {
+    throw new Error(
+      `${path} special ${value.special} is not codegen-ready for raw byte output`,
+    );
+  }
+
+  return value.raw;
+};
+
 const encodeUcStateTablePayload = (
   id: string,
   waveform: WaveformIR,
@@ -451,8 +461,13 @@ const encodeUcStateTablePayload = (
 
     bytes.push(
       packUcLevelSelection(state.levelSelection),
-      ...state.frames.map((frame) => frame.raw),
-      state.repeat.raw,
+      ...state.frames.map((frame, frameIndex) =>
+        codegenRawByte(
+          frame,
+          `tracks.${track.id}.states.${index}.frames.${frameIndex}`,
+        ),
+      ),
+      codegenRawByte(state.repeat, `tracks.${track.id}.states.${index}.repeat`),
     );
   });
 

@@ -766,6 +766,42 @@ assert(
   ).join(",") === uc8179KwBytes.join(","),
   "UC8179 waveform encoder round-trips state table payload",
 );
+assert(
+  (() => {
+    try {
+      encodeWaveformPayload(
+        "uc8179-lutkw-special-frame",
+        {
+          ...uc8179KwWaveform,
+          tracks: [
+            {
+              ...uc8179KwTrack,
+              states: [
+                {
+                  ...uc8179KwState,
+                  frames: [
+                    { ...uc8179KwFrame, special: "skip" },
+                    ...uc8179KwState.frames.slice(1),
+                  ],
+                },
+                ...uc8179KwStates.slice(1),
+              ],
+            },
+          ],
+        },
+        uc8179Profile,
+        "uc8179.lutkw",
+      );
+      return false;
+    } catch (caught) {
+      return (
+        caught instanceof Error &&
+        caught.message.includes("special skip is not codegen-ready")
+      );
+    }
+  })(),
+  "UC8179 waveform encoder rejects unlowered encoded specials",
+);
 
 const uc8179MismatchedBindingProject: EpdLutProject = {
   schemaVersion: 1,
