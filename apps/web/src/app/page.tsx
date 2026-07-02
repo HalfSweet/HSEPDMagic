@@ -10,6 +10,7 @@ import {
 
 import {
   builtInProfiles,
+  validateControllerProfile,
   validateSelectorContext,
   validateWaveformWithProfile,
 } from "@hsepdmagic/core";
@@ -25,6 +26,7 @@ const pipeline = [
 ] as const;
 
 const profileReports = builtInProfiles.map((profile) => {
+  const profileDiagnostics = validateControllerProfile(profile);
   const selectorDiagnostics =
     profile.selectorContexts?.flatMap(validateSelectorContext) ?? [];
   const waveformDiagnostics = validateWaveformWithProfile(
@@ -44,6 +46,7 @@ const profileReports = builtInProfiles.map((profile) => {
 
   return {
     profile,
+    profileDiagnostics,
     selectorDiagnostics,
     waveformDiagnostics,
   };
@@ -107,8 +110,14 @@ export default function Home() {
 
         <section className="grid gap-4 lg:grid-cols-2">
           {profileReports.map(
-            ({ profile, selectorDiagnostics, waveformDiagnostics }) => {
+            ({
+              profile,
+              profileDiagnostics,
+              selectorDiagnostics,
+              waveformDiagnostics,
+            }) => {
               const diagnostics = [
+                ...profileDiagnostics,
                 ...selectorDiagnostics,
                 ...waveformDiagnostics,
               ];
