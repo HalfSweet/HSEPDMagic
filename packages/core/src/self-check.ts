@@ -175,12 +175,26 @@ assert(
   }).some((diagnostic) => diagnostic.code === "selector.missingBitOrderInput"),
   "selector validator catches missing bitOrder inputs",
 );
+const firstSelectorBinding = ssdBwrTargetColorContext.trackBindings[0];
+assert(firstSelectorBinding !== undefined, "SSD selector has bindings");
 assert(
   validateSelectorContext({
     ...ssdBwrTargetColorContext,
     trackBindings: ssdBwrTargetColorContext.trackBindings.slice(0, 3),
   }).some((diagnostic) => diagnostic.code === "selector.missingTrackBinding"),
   "selector validator catches unbound classes",
+);
+assert(
+  validateSelectorContext({
+    ...ssdBwrTargetColorContext,
+    trackBindings: [
+      firstSelectorBinding,
+      ...ssdBwrTargetColorContext.trackBindings,
+    ],
+  }).some(
+    (diagnostic) => diagnostic.code === "selector.duplicateTrackBindingClass",
+  ),
+  "selector validator catches duplicate class bindings",
 );
 assert(
   validateSelectorContext({
@@ -205,8 +219,6 @@ assert(
   "selector validator catches unbound alias targets",
 );
 
-const firstSelectorBinding = ssdBwrTargetColorContext.trackBindings[0];
-assert(firstSelectorBinding !== undefined, "SSD selector has bindings");
 assert(
   validateControllerProfile({
     ...ssd1677Profile,

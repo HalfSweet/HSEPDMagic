@@ -473,6 +473,15 @@ export const validateSelectorContext = (
         ),
       );
     }
+    if (boundClassIds.has(binding.classId)) {
+      diagnostics.push(
+        error(
+          "selector.duplicateTrackBindingClass",
+          `selector class ${binding.classId} has multiple track bindings`,
+          `trackBindings.${index}.classId`,
+        ),
+      );
+    }
     boundClassIds.add(binding.classId);
 
     if (binding.aliasOf && !bindingTrackIds.has(binding.aliasOf)) {
