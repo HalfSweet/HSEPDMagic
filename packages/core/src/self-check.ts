@@ -323,6 +323,18 @@ assert(
     trackDefinitions: [
       {
         ...firstSsdTrack,
+        id: "",
+      },
+    ],
+  }).some((diagnostic) => diagnostic.code === "profile.emptyTrackId"),
+  "profile validator catches empty track ids",
+);
+assert(
+  validateControllerProfile({
+    ...ssd1677Profile,
+    trackDefinitions: [
+      {
+        ...firstSsdTrack,
         role: "bogus" as unknown as "source",
       },
     ],

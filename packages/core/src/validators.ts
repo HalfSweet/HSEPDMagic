@@ -1173,6 +1173,16 @@ export const validateControllerProfile = (
   });
 
   profile.trackDefinitions.forEach((track, index) => {
+    if (track.id.trim() === "") {
+      diagnostics.push(
+        error(
+          "profile.emptyTrackId",
+          "track id must not be empty",
+          `trackDefinitions.${index}.id`,
+        ),
+      );
+    }
+
     if (!trackRoleValues.has(track.role)) {
       diagnostics.push(
         error(
