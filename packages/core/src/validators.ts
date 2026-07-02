@@ -1290,7 +1290,20 @@ export const validateRawArtifactWithProfile = (
     );
   }
 
+  const layoutRangeLabels = new Set<string>();
+  const layoutRangeOffsets = new Map<number, string>();
   layout.byteRanges?.forEach((range, index) => {
+    if (layoutRangeLabels.has(range.label)) {
+      diagnostics.push(
+        error(
+          "codec.duplicateByteRangeLabel",
+          `duplicate byte range label: ${range.label}`,
+          `rawByteLayout.byteRanges.${index}.label`,
+        ),
+      );
+    }
+    layoutRangeLabels.add(range.label);
+
     if (
       !Number.isInteger(range.offset) ||
       !Number.isInteger(range.length) ||
@@ -1318,6 +1331,27 @@ export const validateRawArtifactWithProfile = (
           `rawByteLayout.byteRanges.${index}`,
         ),
       );
+    }
+
+    for (
+      let offset = range.offset;
+      offset < range.offset + range.length;
+      offset += 1
+    ) {
+      const previous = layoutRangeOffsets.get(offset);
+
+      if (previous) {
+        diagnostics.push(
+          error(
+            "codec.overlappingByteRange",
+            `byte ${offset} is covered by both ${previous} and ${range.label}`,
+            `rawByteLayout.byteRanges.${index}`,
+          ),
+        );
+        continue;
+      }
+
+      layoutRangeOffsets.set(offset, range.label);
     }
   });
 

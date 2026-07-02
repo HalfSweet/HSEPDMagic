@@ -975,6 +975,32 @@ assert(
     ...layoutProfile,
     rawByteLayout: {
       ...layoutProfile.rawByteLayout,
+      byteRanges: [
+        { label: "demo", offset: 0, length: 1 },
+        { label: "demo", offset: 1, length: 1 },
+      ],
+    },
+  }).some((diagnostic) => diagnostic.code === "codec.duplicateByteRangeLabel"),
+  "raw artifact validator catches duplicate layout byte ranges",
+);
+assert(
+  validateRawArtifactWithProfile(decoded.rawArtifact, {
+    ...layoutProfile,
+    rawByteLayout: {
+      ...layoutProfile.rawByteLayout,
+      byteRanges: [
+        { label: "left", offset: 0, length: 2 },
+        { label: "right", offset: 1, length: 1 },
+      ],
+    },
+  }).some((diagnostic) => diagnostic.code === "codec.overlappingByteRange"),
+  "raw artifact validator catches overlapping layout byte ranges",
+);
+assert(
+  validateRawArtifactWithProfile(decoded.rawArtifact, {
+    ...layoutProfile,
+    rawByteLayout: {
+      ...layoutProfile.rawByteLayout,
       reservedMaskByOffset: { 1: 0x1ff },
     },
   }).some((diagnostic) => diagnostic.code === "codec.invalidReservedMask"),
