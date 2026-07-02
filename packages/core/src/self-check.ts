@@ -65,6 +65,17 @@ assert(
   })(),
   "C array parser rejects negative bytes",
 );
+assert(
+  (() => {
+    try {
+      parseCArray("{ 0xgg }");
+      return false;
+    } catch {
+      return true;
+    }
+  })(),
+  "C array parser rejects malformed hex tokens",
+);
 
 assertNoErrors(validateSelectorContext(ssdBwrTargetColorContext));
 assertNoErrors(validateControllerProfile(ssd1677Profile));

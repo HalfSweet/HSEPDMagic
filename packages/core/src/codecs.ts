@@ -59,7 +59,12 @@ export const parseCArray = (source: string): number[] => {
     open >= 0 && close > open
       ? withoutComments.slice(open + 1, close)
       : withoutComments;
-  const tokens = body.match(/[+-]?0x[\da-f]+|[+-]?\d+/gi) ?? [];
+  const numberPattern = /[+-]?0x[\da-f]+|[+-]?\d+/gi;
+  const tokens = body.match(numberPattern) ?? [];
+  const invalid = body.replace(numberPattern, "").replace(/[,\s]/g, "");
+  if (invalid.length > 0) {
+    throw new Error(`invalid C array token: ${invalid}`);
+  }
 
   return normalizeBytes(
     tokens.map((token) => {
