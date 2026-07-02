@@ -335,6 +335,8 @@ const firstSsdLevel = firstSsdPalette.levels[0];
 assert(firstSsdLevel !== undefined, "SSD1677 palette has a level");
 const ssdRawLayout = ssd1677Profile.rawByteLayout;
 assert(ssdRawLayout !== undefined, "SSD1677 profile has a raw layout");
+const ssdPayloadLayout = ssd1677Profile.payloadLayouts?.[0];
+assert(ssdPayloadLayout !== undefined, "SSD1677 profile has a payload layout");
 assert(
   validateControllerProfile({
     ...ssd1677Profile,
@@ -1411,6 +1413,29 @@ assert(decoded.traces.length === 3, "raw payload decoder emits byte traces");
 assert(
   encodeRawPayload(decoded.rawArtifact, layoutProfile).join(",") === "1,15,2",
   "raw payload encoder round-trips decoded bytes",
+);
+assert(
+  (() => {
+    try {
+      encodeRawPayload(decoded.rawArtifact, {
+        ...layoutProfile,
+        payloadLayouts: [
+          ssdPayloadLayout,
+          {
+            ...ssdPayloadLayout,
+            id: "ssd1677.writeLutRegister.copy",
+          },
+        ],
+      });
+      return false;
+    } catch (caught) {
+      return (
+        caught instanceof Error &&
+        caught.message.startsWith("profile.duplicatePayloadLayoutCommandByte")
+      );
+    }
+  })(),
+  "raw payload encoder rejects invalid profiles",
 );
 assert(
   validateRawArtifactWithProfile(

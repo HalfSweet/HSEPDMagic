@@ -392,6 +392,7 @@ export const encodeRawPayload = (
   artifact: RawArtifact,
   profile: ControllerProfile,
 ): Uint8Array => {
+  assertNoErrors(validateControllerProfile(profile));
   assertNoErrors(validateRawArtifactWithProfile(artifact, profile));
 
   return bytesFromRawArtifact(artifact);
