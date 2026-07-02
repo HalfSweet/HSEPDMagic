@@ -12,6 +12,12 @@ import {
   ucKwOldNewContext,
   uc8179Profile,
 } from "./profiles.js";
+import {
+  compileProjectArtifacts,
+  formatProjectJson,
+  parseProjectJson,
+  projectFromPayloads,
+} from "./projects.js";
 import type { EpdLutProject, SelectorContext, WaveformIR } from "./schema.js";
 import {
   assertNoErrors,
@@ -1540,6 +1546,74 @@ assert(
     (diagnostic) => diagnostic.code === "codec.ambiguousPayloadLayout",
   ),
   "UC8179 payload validator requires layout id",
+);
+
+const uc8179WkBytes = uc8179KwBytes.map((byte) => (byte + 1) & 0xff);
+const uc8179Project = projectFromPayloads(uc8179Profile, [
+  {
+    id: "uc8179-lutkw",
+    bytes: uc8179KwBytes,
+    layoutId: "uc8179.lutkw",
+    waveformSetId: "uc8179-imported",
+    selectorContextId: ucKwOldNewContext.id,
+  },
+  {
+    id: "uc8179-lutwk",
+    bytes: uc8179WkBytes,
+    layoutId: "uc8179.lutwk",
+    waveformSetId: "uc8179-imported",
+    selectorContextId: ucKwOldNewContext.id,
+  },
+]);
+const uc8179ProjectSet = uc8179Project.waveformSets[0];
+assert(uc8179ProjectSet !== undefined, "project import emits a waveform set");
+assertNoErrors(validateProjectWithProfile(uc8179Project, uc8179Profile));
+assert(
+  uc8179ProjectSet.waveform.tracks.length === 2,
+  "project import merges decoded tracks by waveform set",
+);
+const uc8179CompiledArtifacts = compileProjectArtifacts(
+  uc8179Project,
+  uc8179Profile,
+);
+const uc8179CompiledKw = uc8179CompiledArtifacts.find(
+  (artifact) => artifact.layoutId === "uc8179.lutkw",
+);
+const uc8179CompiledWk = uc8179CompiledArtifacts.find(
+  (artifact) => artifact.layoutId === "uc8179.lutwk",
+);
+assert(
+  uc8179CompiledKw !== undefined &&
+    encodeRawPayload(uc8179CompiledKw, uc8179Profile).join(",") ===
+      uc8179KwBytes.join(","),
+  "project compiler round-trips imported KW payload",
+);
+assert(
+  uc8179CompiledWk !== undefined &&
+    encodeRawPayload(uc8179CompiledWk, uc8179Profile).join(",") ===
+      uc8179WkBytes.join(","),
+  "project compiler round-trips imported WK payload",
+);
+assert(
+  parseProjectJson(
+    formatProjectJson(uc8179Project, uc8179Profile),
+    uc8179Profile,
+  ).rawArtifacts.length === 2,
+  "project JSON formatter/parser round-trips validated projects",
+);
+assert(
+  (() => {
+    try {
+      parseProjectJson("{}", uc8179Profile);
+      return false;
+    } catch (caught) {
+      return (
+        caught instanceof Error &&
+        caught.message === "project JSON is missing required top-level fields"
+      );
+    }
+  })(),
+  "project JSON parser rejects missing top-level fields",
 );
 
 const layoutProfile = {

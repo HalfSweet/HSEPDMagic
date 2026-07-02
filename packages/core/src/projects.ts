@@ -1,0 +1,229 @@
+import { decodeRawPayload, encodeWaveformPayload } from "./codecs.js";
+import {
+  assertNoErrors,
+  findPayloadLayout,
+  validateProjectWithProfile,
+} from "./validators.js";
+import type {
+  ControllerProfile,
+  EpdLutProject,
+  PayloadKind,
+  PayloadLayout,
+  RawArtifact,
+  WaveformIR,
+  WaveformSet,
+} from "./schema.js";
+
+export interface ProjectPayloadInput {
+  readonly id: string;
+  readonly bytes: Iterable<number>;
+  readonly payloadKind?: PayloadKind;
+  readonly layoutId?: string;
+  readonly waveformSetId?: string;
+  readonly displayName?: string;
+  readonly selectorContextId?: string;
+}
+
+export interface CompileProjectOptions {
+  readonly waveformSetId?: string;
+  readonly layoutIds?: readonly string[];
+  readonly artifactIdPrefix?: string;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+function assertProjectJsonShape(
+  value: unknown,
+): asserts value is EpdLutProject {
+  if (!isRecord(value)) {
+    throw new Error("project JSON must be an object");
+  }
+
+  if (
+    value.schemaVersion !== 1 ||
+    typeof value.profileId !== "string" ||
+    !Array.isArray(value.selectorContexts) ||
+    !Array.isArray(value.waveformSets) ||
+    !Array.isArray(value.rawArtifacts)
+  ) {
+    throw new Error("project JSON is missing required top-level fields");
+  }
+}
+
+const optionalWaveformFields = (waveform: WaveformIR): Partial<WaveformIR> => ({
+  ...(waveform.sharedTiming ? { sharedTiming: waveform.sharedTiming } : {}),
+  ...(waveform.globalFields ? { globalFields: waveform.globalFields } : {}),
+  ...(waveform.rawBindings ? { rawBindings: waveform.rawBindings } : {}),
+});
+
+const mergeWaveforms = (
+  id: string,
+  left: WaveformIR,
+  right: WaveformIR,
+): WaveformIR => {
+  if (left.storageModel !== right.storageModel) {
+    throw new Error(
+      `cannot merge ${left.storageModel} with ${right.storageModel}`,
+    );
+  }
+
+  const trackIds = new Set(left.tracks.map((track) => track.id));
+  right.tracks.forEach((track) => {
+    if (trackIds.has(track.id)) {
+      throw new Error(`duplicate waveform track ${track.id}`);
+    }
+  });
+
+  return {
+    id,
+    storageModel: left.storageModel,
+    tracks: [...left.tracks, ...right.tracks],
+    levelPalettes: left.levelPalettes,
+    ...optionalWaveformFields({
+      ...left,
+      rawBindings: {
+        ...(left.rawBindings ?? {}),
+        ...(right.rawBindings ?? {}),
+      },
+    }),
+  };
+};
+
+const matchingLayouts = (
+  set: WaveformSet,
+  profile: ControllerProfile,
+  layoutIds: readonly string[] | undefined,
+): PayloadLayout[] => {
+  const layouts =
+    layoutIds?.map((layoutId) => {
+      const layout = findPayloadLayout(profile, layoutId);
+
+      if (!layout) {
+        throw new Error(
+          `profile ${profile.id} does not define payload layout ${layoutId}`,
+        );
+      }
+
+      return layout;
+    }) ??
+    profile.payloadLayouts ??
+    [];
+  const trackIds = new Set(set.waveform.tracks.map((track) => track.id));
+
+  return layouts.filter(
+    (layout) => !layout.trackId || trackIds.has(layout.trackId),
+  );
+};
+
+export const projectFromPayloads = (
+  profile: ControllerProfile,
+  inputs: readonly ProjectPayloadInput[],
+): EpdLutProject => {
+  const rawArtifacts: RawArtifact[] = [];
+  const waveformSetsById = new Map<string, WaveformSet>();
+
+  inputs.forEach((input) => {
+    const decoded = decodeRawPayload(
+      input.id,
+      profile,
+      input.bytes,
+      input.payloadKind ?? "registerPayload",
+      input.layoutId,
+    );
+
+    assertNoErrors(decoded.diagnostics);
+    rawArtifacts.push(decoded.rawArtifact);
+
+    if (!decoded.waveform) {
+      return;
+    }
+
+    const setId = input.waveformSetId ?? `${input.id}.set`;
+    const waveform = { ...decoded.waveform, id: `${setId}.waveform` };
+    const existing = waveformSetsById.get(setId);
+    const nextWaveform = existing
+      ? mergeWaveforms(`${setId}.waveform`, existing.waveform, waveform)
+      : waveform;
+
+    waveformSetsById.set(setId, {
+      id: setId,
+      displayName: input.displayName ?? setId,
+      ...(input.selectorContextId
+        ? { selectorContextId: input.selectorContextId }
+        : {}),
+      storageModel: nextWaveform.storageModel,
+      waveform: nextWaveform,
+    });
+  });
+
+  const project: EpdLutProject = {
+    schemaVersion: 1,
+    profileId: profile.id,
+    selectorContexts: [],
+    waveformSets: [...waveformSetsById.values()],
+    rawArtifacts,
+  };
+
+  assertNoErrors(validateProjectWithProfile(project, profile));
+
+  return project;
+};
+
+export const compileProjectArtifacts = (
+  project: EpdLutProject,
+  profile: ControllerProfile,
+  options: CompileProjectOptions = {},
+): RawArtifact[] => {
+  assertNoErrors(validateProjectWithProfile(project, profile));
+
+  const sets = options.waveformSetId
+    ? project.waveformSets.filter((set) => set.id === options.waveformSetId)
+    : project.waveformSets;
+
+  if (options.waveformSetId && sets.length === 0) {
+    throw new Error(
+      `project does not contain waveform set ${options.waveformSetId}`,
+    );
+  }
+
+  return sets.flatMap((set) => {
+    const layouts = matchingLayouts(set, profile, options.layoutIds);
+
+    if (layouts.length === 0) {
+      throw new Error(`waveform set ${set.id} has no matching payload layouts`);
+    }
+
+    return layouts.map((layout) =>
+      encodeWaveformPayload(
+        `${options.artifactIdPrefix ?? set.id}.${layout.id}`,
+        set.waveform,
+        profile,
+        layout.id,
+      ),
+    );
+  });
+};
+
+export const formatProjectJson = (
+  project: EpdLutProject,
+  profile?: ControllerProfile,
+): string => {
+  if (profile) {
+    assertNoErrors(validateProjectWithProfile(project, profile));
+  }
+
+  return `${JSON.stringify(project, null, 2)}\n`;
+};
+
+export const parseProjectJson = (
+  source: string,
+  profile: ControllerProfile,
+): EpdLutProject => {
+  const parsed: unknown = JSON.parse(source);
+
+  assertProjectJsonShape(parsed);
+  assertNoErrors(validateProjectWithProfile(parsed, profile));
+
+  return parsed;
+};
