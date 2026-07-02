@@ -378,6 +378,18 @@ assert(
     levelPalettes: [
       {
         ...firstSsdPalette,
+        id: "",
+      },
+    ],
+  }).some((diagnostic) => diagnostic.code === "profile.emptyLevelPaletteId"),
+  "profile validator catches empty palette ids",
+);
+assert(
+  validateControllerProfile({
+    ...ssd1677Profile,
+    levelPalettes: [
+      {
+        ...firstSsdPalette,
         roles: ["bogus" as unknown as "source"],
       },
     ],
@@ -612,6 +624,21 @@ assert(
     (diagnostic) => diagnostic.code === "waveform.duplicateLevelPaletteId",
   ),
   "waveform validator catches duplicate palette ids",
+);
+assert(
+  validateWaveformWithProfile(
+    {
+      ...waveform,
+      levelPalettes: [
+        {
+          ...firstSsdPalette,
+          id: "",
+        },
+      ],
+    },
+    ssd1677Profile,
+  ).some((diagnostic) => diagnostic.code === "waveform.emptyLevelPaletteId"),
+  "waveform validator catches empty palette ids",
 );
 assert(
   validateWaveformWithProfile(

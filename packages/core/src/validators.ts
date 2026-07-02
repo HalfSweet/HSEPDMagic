@@ -737,6 +737,16 @@ export const validateWaveformWithProfile = (
 
   const waveformPaletteIds = new Set<string>();
   waveform.levelPalettes.forEach((palette, index) => {
+    if (palette.id.trim() === "") {
+      diagnostics.push(
+        error(
+          "waveform.emptyLevelPaletteId",
+          "level palette id must not be empty",
+          `levelPalettes.${index}.id`,
+        ),
+      );
+    }
+
     if (waveformPaletteIds.has(palette.id)) {
       diagnostics.push(
         error(
@@ -1228,6 +1238,16 @@ export const validateControllerProfile = (
 
   const levelPaletteIds = new Set<string>();
   profile.levelPalettes.forEach((palette, index) => {
+    if (palette.id.trim() === "") {
+      diagnostics.push(
+        error(
+          "profile.emptyLevelPaletteId",
+          "level palette id must not be empty",
+          `levelPalettes.${index}.id`,
+        ),
+      );
+    }
+
     if (levelPaletteIds.has(palette.id)) {
       diagnostics.push(
         error(
