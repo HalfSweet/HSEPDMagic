@@ -74,6 +74,11 @@ const rawArtifactKinds = new Set([
   "registerPayload",
   "otpDumpReadOnly",
 ]);
+const rawArtifactKindByPayloadKind = new Map([
+  ["rawBytes", "binaryBlob"],
+  ["cArray", "cArray"],
+  ["registerPayload", "registerPayload"],
+]);
 
 const selectorInputRoleConflictsWithKind = (
   kind: string,
@@ -1457,6 +1462,24 @@ export const validateRawArtifactWithProfile = (
         "codec.unsupportedPayloadKind",
         `profile ${profile.id} does not support ${artifact.payloadKind}`,
         "payloadKind",
+      ),
+    );
+  }
+
+  const expectedArtifactKind = rawArtifactKindByPayloadKind.get(
+    artifact.payloadKind,
+  );
+  if (
+    rawArtifactKinds.has(artifact.kind) &&
+    expectedArtifactKind &&
+    artifact.kind !== "otpDumpReadOnly" &&
+    artifact.kind !== expectedArtifactKind
+  ) {
+    diagnostics.push(
+      error(
+        "codec.artifactKindPayloadMismatch",
+        `artifact kind ${artifact.kind} does not match payload kind ${artifact.payloadKind}`,
+        "kind",
       ),
     );
   }

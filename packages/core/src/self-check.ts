@@ -1477,6 +1477,18 @@ assert(
   validateRawArtifactWithProfile(
     {
       ...decoded.rawArtifact,
+      kind: "cArray",
+    },
+    layoutProfile,
+  ).some(
+    (diagnostic) => diagnostic.code === "codec.artifactKindPayloadMismatch",
+  ),
+  "raw artifact validator catches artifact kind/payload kind mismatches",
+);
+assert(
+  validateRawArtifactWithProfile(
+    {
+      ...decoded.rawArtifact,
       byteRanges: [
         { label: "demo", offset: 0, length: 1 },
         { label: "demo", offset: 1, length: 1 },
