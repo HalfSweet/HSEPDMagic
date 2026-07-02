@@ -1308,6 +1308,16 @@ export const validateControllerProfile = (
     }
     payloadLayoutIds.add(layout.id);
 
+    if (!payloadKindValues.has(layout.payloadKind)) {
+      diagnostics.push(
+        error(
+          "profile.invalidPayloadLayoutKind",
+          `payload layout kind is not supported: ${layout.payloadKind}`,
+          `${path}.payloadKind`,
+        ),
+      );
+    }
+
     if (!profile.payloadKinds.includes(layout.payloadKind)) {
       diagnostics.push(
         error(

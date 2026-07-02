@@ -435,6 +435,21 @@ assert(firstUcLayoutCommandByte !== undefined, "UC8179 layout has a command");
 assert(
   validateControllerProfile({
     ...uc8179Profile,
+    payloadKinds: ["bogus" as unknown as "rawBytes"],
+    payloadLayouts: [
+      {
+        ...firstUcLayout,
+        payloadKind: "bogus" as unknown as "registerPayload",
+      },
+    ],
+  }).some(
+    (diagnostic) => diagnostic.code === "profile.invalidPayloadLayoutKind",
+  ),
+  "profile validator catches invalid payload layout kinds",
+);
+assert(
+  validateControllerProfile({
+    ...uc8179Profile,
     payloadLayouts: [
       {
         ...firstUcLayout,
