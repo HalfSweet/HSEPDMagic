@@ -528,6 +528,21 @@ assert(
   ).some((diagnostic) => diagnostic.code === "waveform.levelPaletteMismatch"),
   "waveform validator catches palette definition mismatches",
 );
+assert(
+  validateWaveformWithProfile(
+    {
+      ...waveform,
+      levelPalettes: [
+        {
+          ...firstSsdPalette,
+          roles: ["source", "bogus" as unknown as "source"],
+        },
+      ],
+    },
+    ssd1677Profile,
+  ).some((diagnostic) => diagnostic.code === "waveform.invalidPaletteRole"),
+  "waveform validator catches invalid palette roles",
+);
 const firstWaveformTrack = waveform.tracks[0];
 assert(firstWaveformTrack !== undefined, "minimal waveform has a track");
 assert(

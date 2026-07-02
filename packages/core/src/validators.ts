@@ -733,6 +733,18 @@ export const validateWaveformWithProfile = (
     }
     waveformPaletteIds.add(palette.id);
 
+    palette.roles.forEach((role, roleIndex) => {
+      if (!trackRoleValues.has(role)) {
+        diagnostics.push(
+          error(
+            "waveform.invalidPaletteRole",
+            `palette role is not supported: ${role}`,
+            `levelPalettes.${index}.roles.${roleIndex}`,
+          ),
+        );
+      }
+    });
+
     const rawCodes = new Set<number>();
     palette.levels.forEach((level, levelIndex) => {
       if (
