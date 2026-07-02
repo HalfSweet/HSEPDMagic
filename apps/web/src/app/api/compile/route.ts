@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 import {
-  compileProjectExports,
+  compileProjectExportsResult,
   decodeRawPayload,
   getProfile,
   parseCArray,
@@ -28,6 +28,10 @@ const payloadKinds = new Set<PayloadKind>([
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+const hasDiagnosticErrors = (
+  diagnostics: readonly ValidationDiagnostic[],
+): boolean => diagnostics.some((diagnostic) => diagnostic.severity === "error");
 
 class CompileApiError extends Error {
   readonly diagnostic: ValidationDiagnostic;
@@ -272,17 +276,36 @@ export const POST = async (request: Request) => {
     }
 
     const imports = importReports(project, profile);
+    const compileResult = compileProjectExportsResult(
+      project,
+      profile,
+      compileOptions(body.options),
+    );
+    const diagnostics = [
+      ...imports.flatMap((entry) => entry.diagnostics),
+      ...compileResult.diagnostics,
+    ];
+
+    if (hasDiagnosticErrors(diagnostics)) {
+      return NextResponse.json(
+        {
+          error: diagnostics[0]?.message ?? "compile failed",
+          profileId: profile.id,
+          project,
+          diagnostics,
+          imports,
+          exports: compileResult.exports,
+        },
+        { status: 400 },
+      );
+    }
 
     return NextResponse.json({
       profileId: profile.id,
       project,
-      diagnostics: imports.flatMap((entry) => entry.diagnostics),
+      diagnostics,
       imports,
-      exports: compileProjectExports(
-        project,
-        profile,
-        compileOptions(body.options),
-      ),
+      exports: compileResult.exports,
     });
   } catch (caught) {
     const diagnostics =
