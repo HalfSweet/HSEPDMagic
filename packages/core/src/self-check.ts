@@ -971,6 +971,16 @@ assert(
   "raw artifact validator catches invalid layout byte ranges",
 );
 assert(
+  validateRawArtifactWithProfile(decoded.rawArtifact, {
+    ...layoutProfile,
+    rawByteLayout: {
+      ...layoutProfile.rawByteLayout,
+      reservedMaskByOffset: { 1: 0x1ff },
+    },
+  }).some((diagnostic) => diagnostic.code === "codec.invalidReservedMask"),
+  "raw artifact validator catches invalid layout reserved masks",
+);
+assert(
   decodeRawPayload(
     "bad-payload",
     layoutProfile,

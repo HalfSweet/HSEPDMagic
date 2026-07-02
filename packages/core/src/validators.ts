@@ -1326,6 +1326,23 @@ export const validateRawArtifactWithProfile = (
       const offset = Number(offsetText);
       const byte = artifact.bytes[offset];
 
+      if (
+        !Number.isInteger(offset) ||
+        offset < 0 ||
+        !Number.isInteger(mask) ||
+        mask < 0 ||
+        mask > 0xff
+      ) {
+        diagnostics.push(
+          error(
+            "codec.invalidReservedMask",
+            `reserved mask at byte ${offsetText} must use a byte offset and 0..255 mask`,
+            `rawByteLayout.reservedMaskByOffset.${offsetText}`,
+          ),
+        );
+        return;
+      }
+
       if (byte === undefined) {
         diagnostics.push(
           error(
