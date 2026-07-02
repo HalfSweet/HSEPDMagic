@@ -1383,6 +1383,18 @@ export const validateControllerProfile = (
         ),
       );
     }
+    if (
+      layout.commandByte !== undefined &&
+      layout.payloadKind !== "registerPayload"
+    ) {
+      diagnostics.push(
+        error(
+          "profile.unexpectedCommandByte",
+          `payload layout ${layout.id} command byte is only valid for register payloads`,
+          `${path}.commandByte`,
+        ),
+      );
+    }
     if (layout.commandByte !== undefined) {
       if (payloadLayoutCommandBytes.has(layout.commandByte)) {
         diagnostics.push(

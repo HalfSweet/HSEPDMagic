@@ -489,6 +489,19 @@ assert(
     payloadLayouts: [
       {
         ...firstUcLayout,
+        payloadKind: "rawBytes",
+      },
+      ...(uc8179Profile.payloadLayouts?.slice(1) ?? []),
+    ],
+  }).some((diagnostic) => diagnostic.code === "profile.unexpectedCommandByte"),
+  "profile validator catches command bytes outside register payloads",
+);
+assert(
+  validateControllerProfile({
+    ...uc8179Profile,
+    payloadLayouts: [
+      {
+        ...firstUcLayout,
         payloadLength: 61,
       },
       ...(uc8179Profile.payloadLayouts?.slice(1) ?? []),
