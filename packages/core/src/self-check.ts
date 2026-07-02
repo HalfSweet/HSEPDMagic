@@ -8,6 +8,7 @@ import {
 import {
   ssd1677Profile,
   ssdBwrTargetColorContext,
+  ucKwOldNewContext,
   uc8179Profile,
 } from "./profiles.js";
 import type { EpdLutProject, SelectorContext, WaveformIR } from "./schema.js";
@@ -126,6 +127,8 @@ assert(
 
 const firstSelectorInput = ssdBwrTargetColorContext.inputs[0];
 assert(firstSelectorInput !== undefined, "SSD selector has inputs");
+const firstUcSelectorInput = ucKwOldNewContext.inputs[0];
+assert(firstUcSelectorInput !== undefined, "UC selector has inputs");
 const firstSelectorClass = ssdBwrTargetColorContext.classes[0];
 assert(firstSelectorClass !== undefined, "SSD selector has classes");
 assert(
@@ -147,6 +150,32 @@ assert(
     ],
   }).some((diagnostic) => diagnostic.code === "selector.invalidInputRole"),
   "selector validator catches invalid input roles",
+);
+assert(
+  validateSelectorContext({
+    ...ssdBwrTargetColorContext,
+    inputs: [
+      {
+        ...firstSelectorInput,
+        logicalRole: "old",
+      },
+      ...ssdBwrTargetColorContext.inputs.slice(1),
+    ],
+  }).some((diagnostic) => diagnostic.code === "selector.inputRoleKindMismatch"),
+  "selector validator catches target-color input role conflicts",
+);
+assert(
+  validateSelectorContext({
+    ...ucKwOldNewContext,
+    inputs: [
+      {
+        ...firstUcSelectorInput,
+        logicalRole: "targetBW",
+      },
+      ...ucKwOldNewContext.inputs.slice(1),
+    ],
+  }).some((diagnostic) => diagnostic.code === "selector.inputRoleKindMismatch"),
+  "selector validator catches old/new input role conflicts",
 );
 assert(
   validateSelectorContext({

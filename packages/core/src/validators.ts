@@ -75,6 +75,14 @@ const rawArtifactKinds = new Set([
   "otpDumpReadOnly",
 ]);
 
+const selectorInputRoleConflictsWithKind = (
+  kind: string,
+  role: string,
+): boolean =>
+  (kind === "targetColor" && (role === "old" || role === "new")) ||
+  (kind === "oldNewTransition" &&
+    (role === "targetBW" || role === "targetRed"));
+
 const validateEncodedByte = (
   value: EncodedNumber,
   path: string,
@@ -406,6 +414,16 @@ export const validateSelectorContext = (
         error(
           "selector.invalidInputRole",
           `selector input role is not supported: ${input.logicalRole}`,
+          `inputs.${index}.logicalRole`,
+        ),
+      );
+    }
+
+    if (selectorInputRoleConflictsWithKind(context.kind, input.logicalRole)) {
+      diagnostics.push(
+        error(
+          "selector.inputRoleKindMismatch",
+          `selector ${context.kind} does not support input role ${input.logicalRole}`,
           `inputs.${index}.logicalRole`,
         ),
       );
