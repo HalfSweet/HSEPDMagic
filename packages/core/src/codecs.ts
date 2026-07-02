@@ -394,6 +394,9 @@ export const encodeRawPayload = (
 ): Uint8Array => {
   assertNoErrors(validateControllerProfile(profile));
   assertNoErrors(validateRawArtifactWithProfile(artifact, profile));
+  if (artifact.kind === "otpDumpReadOnly") {
+    throw new Error(`raw artifact ${artifact.id} is read-only`);
+  }
 
   return bytesFromRawArtifact(artifact);
 };

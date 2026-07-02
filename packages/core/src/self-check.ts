@@ -1430,6 +1430,26 @@ assert(
   encodeRawPayload(decoded.rawArtifact, layoutProfile).join(",") === "1,15,2",
   "raw payload encoder round-trips decoded bytes",
 );
+assertNoErrors(
+  validateRawArtifactWithProfile(
+    { ...decoded.rawArtifact, kind: "otpDumpReadOnly" },
+    layoutProfile,
+  ),
+);
+assert(
+  (() => {
+    try {
+      encodeRawPayload(
+        { ...decoded.rawArtifact, kind: "otpDumpReadOnly" },
+        layoutProfile,
+      );
+      return false;
+    } catch (caught) {
+      return caught instanceof Error && caught.message.includes("is read-only");
+    }
+  })(),
+  "raw payload encoder rejects read-only OTP artifacts",
+);
 assert(
   (() => {
     try {
