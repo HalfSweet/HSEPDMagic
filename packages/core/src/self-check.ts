@@ -802,6 +802,22 @@ assertNoErrors(validateProjectWithProfile(project, ssd1677Profile));
 const firstProjectSet = project.waveformSets[0];
 assert(firstProjectSet !== undefined, "project has a waveform set");
 assert(
+  validateProjectWithProfile(project, {
+    ...ssd1677Profile,
+    payloadLayouts: [
+      ssdPayloadLayout,
+      {
+        ...ssdPayloadLayout,
+        id: "ssd1677.writeLutRegister.copy",
+      },
+    ],
+  }).some(
+    (diagnostic) =>
+      diagnostic.code === "profile.duplicatePayloadLayoutCommandByte",
+  ),
+  "project validator reports invalid profiles",
+);
+assert(
   validateProjectWithProfile(
     {
       ...project,

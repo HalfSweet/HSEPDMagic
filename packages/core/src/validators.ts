@@ -1709,7 +1709,8 @@ export const validateProjectWithProfile = (
   project: EpdLutProject,
   profile: ControllerProfile,
 ): ValidationDiagnostic[] => {
-  const diagnostics: ValidationDiagnostic[] = [];
+  const diagnostics: ValidationDiagnostic[] =
+    validateControllerProfile(profile);
 
   if (project.schemaVersion !== 1) {
     diagnostics.push(
