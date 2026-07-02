@@ -1129,6 +1129,20 @@ export const validateControllerProfile = (
       );
     }
 
+    if (
+      profile.storageModels.includes("ucPerTrackStateTable") &&
+      layout.trackId &&
+      (layout.payloadLength === undefined || layout.payloadLength % 6 !== 0)
+    ) {
+      diagnostics.push(
+        error(
+          "profile.invalidUcStateTableLength",
+          `UC state table layout ${layout.id} payload length must be a multiple of 6`,
+          `${path}.payloadLength`,
+        ),
+      );
+    }
+
     diagnostics.push(...validateRawByteLayoutShape(layout, path));
   });
 

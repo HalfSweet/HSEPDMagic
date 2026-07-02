@@ -363,6 +363,23 @@ assert(
   ),
   "profile validator catches duplicate byte range labels",
 );
+const firstUcLayout = uc8179Profile.payloadLayouts?.[0];
+assert(firstUcLayout !== undefined, "UC8179 profile has payload layouts");
+assert(
+  validateControllerProfile({
+    ...uc8179Profile,
+    payloadLayouts: [
+      {
+        ...firstUcLayout,
+        payloadLength: 61,
+      },
+      ...(uc8179Profile.payloadLayouts?.slice(1) ?? []),
+    ],
+  }).some(
+    (diagnostic) => diagnostic.code === "profile.invalidUcStateTableLength",
+  ),
+  "profile validator catches invalid UC state table lengths",
+);
 
 const waveform: WaveformIR = {
   id: "minimal-ssd1677",
