@@ -782,6 +782,16 @@ export const validateWaveformWithProfile = (
       }
       rawCodes.add(level.rawCode);
 
+      if (!levelKindValues.has(level.kind)) {
+        diagnostics.push(
+          error(
+            "waveform.invalidLevelKind",
+            `level kind is not supported: ${level.kind}`,
+            `levelPalettes.${index}.levels.${levelIndex}.kind`,
+          ),
+        );
+      }
+
       if (level.paletteId !== palette.id) {
         diagnostics.push(
           error(

@@ -520,6 +520,26 @@ assert(
       levelPalettes: [
         {
           ...firstSsdPalette,
+          levels: [
+            {
+              ...firstSsdLevel,
+              kind: "bogus" as unknown as typeof firstSsdLevel.kind,
+            },
+          ],
+        },
+      ],
+    },
+    ssd1677Profile,
+  ).some((diagnostic) => diagnostic.code === "waveform.invalidLevelKind"),
+  "waveform validator catches invalid palette level kinds",
+);
+assert(
+  validateWaveformWithProfile(
+    {
+      ...waveform,
+      levelPalettes: [
+        {
+          ...firstSsdPalette,
           levels: [{ ...firstSsdLevel, paletteId: "wrong.palette" }],
         },
       ],
