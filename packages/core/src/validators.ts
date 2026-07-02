@@ -1292,6 +1292,7 @@ export const validateRawArtifactWithProfile = (
 
   const layoutRangeLabels = new Set<string>();
   const layoutRangeOffsets = new Map<number, string>();
+  const layoutRangeLimit = layout.payloadLength ?? artifact.bytes.length;
   layout.byteRanges?.forEach((range, index) => {
     if (layoutRangeLabels.has(range.label)) {
       diagnostics.push(
@@ -1320,14 +1321,11 @@ export const validateRawArtifactWithProfile = (
       return;
     }
 
-    if (
-      layout.payloadLength !== undefined &&
-      range.offset + range.length > layout.payloadLength
-    ) {
+    if (range.offset + range.length > layoutRangeLimit) {
       diagnostics.push(
         error(
           "codec.byteRangeOutOfBounds",
-          `byte range ${range.label} exceeds payload length ${layout.payloadLength}`,
+          `byte range ${range.label} exceeds payload length ${layoutRangeLimit}`,
           `rawByteLayout.byteRanges.${index}`,
         ),
       );

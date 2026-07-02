@@ -974,6 +974,15 @@ assert(
   validateRawArtifactWithProfile(decoded.rawArtifact, {
     ...layoutProfile,
     rawByteLayout: {
+      byteRanges: [{ label: "tooLong", offset: 2, length: 2 }],
+    },
+  }).some((diagnostic) => diagnostic.code === "codec.byteRangeOutOfBounds"),
+  "raw artifact validator catches variable layout ranges outside payloads",
+);
+assert(
+  validateRawArtifactWithProfile(decoded.rawArtifact, {
+    ...layoutProfile,
+    rawByteLayout: {
       ...layoutProfile.rawByteLayout,
       byteRanges: [
         { label: "demo", offset: 0, length: 1 },
