@@ -1,9 +1,15 @@
 import { expect, test } from "vitest";
 
 import { decodeRawPayload } from "../src/codecs.js";
-import { ssd1677Profile, uc8179Profile } from "../src/profiles.js";
+import {
+  ssd1677Profile,
+  ssdBwrTargetColorContext,
+  uc8179Profile,
+  ucKwOldNewContext,
+} from "../src/profiles.js";
 import {
   inspectRawArtifactRoundTrip,
+  renderSelectorContextView,
   renderWaveformTimeline,
 } from "../src/renderers.js";
 import type { WaveformIR } from "../src/schema.js";
@@ -122,4 +128,27 @@ test("inspects register payload round-trip differences", () => {
   expect(inspection.encodedLength).toBe(60);
   expect(inspection.differences).toEqual([]);
   expect(inspection.traces).toHaveLength(90);
+});
+
+test("renders selector class bindings", () => {
+  const view = renderSelectorContextView(ssdBwrTargetColorContext);
+  const redAlias = view.classes.find((entry) => entry.classId === "class11");
+
+  expect(view.id).toBe("ssd_bwr_target_color");
+  expect(view.transitionMatrix).toBeUndefined();
+  expect(view.classes).toHaveLength(4);
+  expect(view.classes[0]?.inputValues).toEqual({ targetRed: 0, targetBW: 0 });
+  expect(redAlias?.trackId).toBe("ssd1677.lut3");
+  expect(redAlias?.aliasOf).toBe("ssd1677.lut2");
+});
+
+test("renders old/new selector contexts as transition matrices", () => {
+  const view = renderSelectorContextView(ucKwOldNewContext);
+  const matrix = view.transitionMatrix;
+
+  expect(matrix?.rowInputId).toBe("old");
+  expect(matrix?.columnInputId).toBe("new");
+  expect(matrix?.rows).toHaveLength(2);
+  expect(matrix?.rows[0]?.[1]?.displayLabel).toBe("W -> K");
+  expect(matrix?.rows[1]?.[0]?.trackId).toBe("uc8179.lutkw");
 });
