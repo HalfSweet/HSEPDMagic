@@ -1612,6 +1612,16 @@ export const validateProjectWithProfile = (
       );
     }
 
+    if (!storageModelValues.has(set.storageModel)) {
+      diagnostics.push(
+        error(
+          "project.invalidStorageModel",
+          `waveform set ${set.id} storage model is not supported: ${set.storageModel}`,
+          `waveformSets.${index}.storageModel`,
+        ),
+      );
+    }
+
     if (
       set.selectorContextId !== undefined &&
       !selectorContextIds.has(set.selectorContextId)

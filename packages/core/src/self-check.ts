@@ -626,6 +626,22 @@ assert(
   validateProjectWithProfile(
     {
       ...project,
+      waveformSets: [
+        {
+          ...firstProjectSet,
+          storageModel:
+            "bogus" as unknown as typeof firstProjectSet.storageModel,
+        },
+      ],
+    },
+    ssd1677Profile,
+  ).some((diagnostic) => diagnostic.code === "project.invalidStorageModel"),
+  "project validator catches invalid set storage models",
+);
+assert(
+  validateProjectWithProfile(
+    {
+      ...project,
       selectorContexts: [
         {
           ...ssdBwrTargetColorContext,
