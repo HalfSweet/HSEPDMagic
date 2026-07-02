@@ -365,6 +365,10 @@ assert(
 );
 const firstUcLayout = uc8179Profile.payloadLayouts?.[0];
 assert(firstUcLayout !== undefined, "UC8179 profile has payload layouts");
+const secondUcLayout = uc8179Profile.payloadLayouts?.[1];
+assert(secondUcLayout !== undefined, "UC8179 profile has multiple layouts");
+const firstUcLayoutTrackId = firstUcLayout.trackId;
+assert(firstUcLayoutTrackId !== undefined, "UC8179 layout has a track");
 assert(
   validateControllerProfile({
     ...uc8179Profile,
@@ -379,6 +383,22 @@ assert(
     (diagnostic) => diagnostic.code === "profile.invalidUcStateTableLength",
   ),
   "profile validator catches invalid UC state table lengths",
+);
+assert(
+  validateControllerProfile({
+    ...uc8179Profile,
+    payloadLayouts: [
+      firstUcLayout,
+      {
+        ...secondUcLayout,
+        trackId: firstUcLayoutTrackId,
+      },
+      ...(uc8179Profile.payloadLayouts?.slice(2) ?? []),
+    ],
+  }).some(
+    (diagnostic) => diagnostic.code === "profile.duplicatePayloadLayoutTrack",
+  ),
+  "profile validator catches duplicate UC layout tracks",
 );
 
 const waveform: WaveformIR = {

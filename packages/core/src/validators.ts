@@ -1080,6 +1080,7 @@ export const validateControllerProfile = (
   }
 
   const payloadLayoutIds = new Set<string>();
+  const payloadLayoutTrackIds = new Set<string>();
   profile.payloadLayouts?.forEach((layout, index) => {
     const path = `payloadLayouts.${index}`;
 
@@ -1127,6 +1128,22 @@ export const validateControllerProfile = (
           `${path}.trackId`,
         ),
       );
+    }
+
+    if (
+      profile.storageModels.includes("ucPerTrackStateTable") &&
+      layout.trackId
+    ) {
+      if (payloadLayoutTrackIds.has(layout.trackId)) {
+        diagnostics.push(
+          error(
+            "profile.duplicatePayloadLayoutTrack",
+            `duplicate UC state table layout for track ${layout.trackId}`,
+            `${path}.trackId`,
+          ),
+        );
+      }
+      payloadLayoutTrackIds.add(layout.trackId);
     }
 
     if (
