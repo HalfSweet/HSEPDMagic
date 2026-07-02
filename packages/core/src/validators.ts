@@ -658,6 +658,16 @@ export const validateWaveformWithProfile = (
     ]),
   );
 
+  if (!storageModelValues.has(waveform.storageModel)) {
+    diagnostics.push(
+      error(
+        "waveform.invalidStorageModel",
+        `waveform storage model is not supported: ${waveform.storageModel}`,
+        "storageModel",
+      ),
+    );
+  }
+
   if (!profile.storageModels.includes(waveform.storageModel)) {
     diagnostics.push(
       error(

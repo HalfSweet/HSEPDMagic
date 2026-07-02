@@ -430,6 +430,16 @@ assert(
   validateWaveformWithProfile(
     {
       ...waveform,
+      storageModel: "bogus" as unknown as typeof waveform.storageModel,
+    },
+    ssd1677Profile,
+  ).some((diagnostic) => diagnostic.code === "waveform.invalidStorageModel"),
+  "waveform validator catches invalid storage models",
+);
+assert(
+  validateWaveformWithProfile(
+    {
+      ...waveform,
       tracks: [{ ...firstWaveformTrack, id: "missing.track" }],
     },
     ssd1677Profile,
