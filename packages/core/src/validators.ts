@@ -1484,6 +1484,12 @@ export const validateRawArtifactWithProfile = (
 ): ValidationDiagnostic[] => {
   const diagnostics: ValidationDiagnostic[] = [];
 
+  if (artifact.id.trim() === "") {
+    diagnostics.push(
+      error("codec.emptyArtifactId", "raw artifact id must not be empty", "id"),
+    );
+  }
+
   if (artifact.profileId !== profile.id) {
     diagnostics.push(
       error(

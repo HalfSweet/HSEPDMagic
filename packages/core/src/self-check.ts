@@ -1567,6 +1567,16 @@ assert(
   validateRawArtifactWithProfile(
     {
       ...decoded.rawArtifact,
+      id: "",
+    },
+    layoutProfile,
+  ).some((diagnostic) => diagnostic.code === "codec.emptyArtifactId"),
+  "raw artifact validator catches empty artifact ids",
+);
+assert(
+  validateRawArtifactWithProfile(
+    {
+      ...decoded.rawArtifact,
       kind: "bogus" as unknown as typeof decoded.rawArtifact.kind,
     },
     layoutProfile,
