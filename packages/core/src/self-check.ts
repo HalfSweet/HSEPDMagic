@@ -353,6 +353,18 @@ assert(
 assert(
   validateControllerProfile({
     ...ssd1677Profile,
+    levelPalettes: [
+      {
+        ...firstSsdPalette,
+        roles: ["source", "source"],
+      },
+    ],
+  }).some((diagnostic) => diagnostic.code === "profile.duplicatePaletteRole"),
+  "profile validator catches duplicate palette roles",
+);
+assert(
+  validateControllerProfile({
+    ...ssd1677Profile,
     levelPalettes: [firstSsdPalette, firstSsdPalette],
   }).some(
     (diagnostic) => diagnostic.code === "profile.duplicateLevelPaletteId",
@@ -613,6 +625,21 @@ assert(
     ssd1677Profile,
   ).some((diagnostic) => diagnostic.code === "waveform.invalidPaletteRole"),
   "waveform validator catches invalid palette roles",
+);
+assert(
+  validateWaveformWithProfile(
+    {
+      ...waveform,
+      levelPalettes: [
+        {
+          ...firstSsdPalette,
+          roles: ["source", "source"],
+        },
+      ],
+    },
+    ssd1677Profile,
+  ).some((diagnostic) => diagnostic.code === "waveform.duplicatePaletteRole"),
+  "waveform validator catches duplicate palette roles",
 );
 assert(
   validateWaveformWithProfile(

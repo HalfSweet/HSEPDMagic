@@ -748,6 +748,7 @@ export const validateWaveformWithProfile = (
       );
     }
 
+    const paletteRoles = new Set<string>();
     palette.roles.forEach((role, roleIndex) => {
       if (!trackRoleValues.has(role)) {
         diagnostics.push(
@@ -758,6 +759,17 @@ export const validateWaveformWithProfile = (
           ),
         );
       }
+
+      if (paletteRoles.has(role)) {
+        diagnostics.push(
+          error(
+            "waveform.duplicatePaletteRole",
+            `palette ${palette.id} has duplicate role ${role}`,
+            `levelPalettes.${index}.roles.${roleIndex}`,
+          ),
+        );
+      }
+      paletteRoles.add(role);
     });
 
     const rawCodes = new Set<number>();
@@ -1205,6 +1217,7 @@ export const validateControllerProfile = (
       );
     }
 
+    const paletteRoles = new Set<string>();
     palette.roles.forEach((role, roleIndex) => {
       if (!trackRoleValues.has(role)) {
         diagnostics.push(
@@ -1215,6 +1228,17 @@ export const validateControllerProfile = (
           ),
         );
       }
+
+      if (paletteRoles.has(role)) {
+        diagnostics.push(
+          error(
+            "profile.duplicatePaletteRole",
+            `palette ${palette.id} has duplicate role ${role}`,
+            `levelPalettes.${index}.roles.${roleIndex}`,
+          ),
+        );
+      }
+      paletteRoles.add(role);
     });
 
     const rawCodes = new Set<number>();
