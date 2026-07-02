@@ -1291,11 +1291,16 @@ export const validateRawArtifactWithProfile = (
   }
 
   layout.byteRanges?.forEach((range, index) => {
-    if (range.offset < 0 || range.length < 0) {
+    if (
+      !Number.isInteger(range.offset) ||
+      !Number.isInteger(range.length) ||
+      range.offset < 0 ||
+      range.length < 0
+    ) {
       diagnostics.push(
         error(
           "codec.invalidByteRange",
-          `byte range ${range.label} has negative offset or length`,
+          `byte range ${range.label} must use non-negative integer offset and length`,
           `rawByteLayout.byteRanges.${index}`,
         ),
       );
