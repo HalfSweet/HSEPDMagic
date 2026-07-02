@@ -2,11 +2,12 @@ import { NextResponse } from "next/server";
 
 import {
   compileProjectExportsResult,
-  decodeRawPayload,
   getProfile,
+  inspectRawArtifactRoundTrip,
   parseCArray,
   parseProjectJson,
   projectFromPayloads,
+  renderWaveformTimeline,
   ValidationError,
 } from "@hsepdmagic/core";
 import type {
@@ -209,21 +210,27 @@ const compileOptions = (
   };
 };
 
+const timelineReports = (project: EpdLutProject) =>
+  project.waveformSets.map((set) => ({
+    waveformSetId: set.id,
+    ...renderWaveformTimeline(set.waveform),
+  }));
+
 const importReports = (project: EpdLutProject, profile: ControllerProfile) =>
   project.rawArtifacts.map((artifact) => {
-    const decoded = decodeRawPayload(
-      artifact.id,
-      profile,
-      artifact.bytes,
-      artifact.payloadKind,
-      artifact.layoutId,
-    );
+    const inspection = inspectRawArtifactRoundTrip(artifact, profile);
 
     return {
       id: artifact.id,
       ...(artifact.layoutId ? { layoutId: artifact.layoutId } : {}),
-      diagnostics: decoded.diagnostics,
-      traces: decoded.traces,
+      diagnostics: inspection.diagnostics,
+      traces: inspection.traces,
+      roundTrip: {
+        waveformRoundTrip: inspection.waveformRoundTrip,
+        originalLength: inspection.originalLength,
+        encodedLength: inspection.encodedLength,
+        differences: inspection.differences,
+      },
     };
   });
 
@@ -276,6 +283,7 @@ export const POST = async (request: Request) => {
     }
 
     const imports = importReports(project, profile);
+    const timelines = timelineReports(project);
     const compileResult = compileProjectExportsResult(
       project,
       profile,
@@ -294,6 +302,7 @@ export const POST = async (request: Request) => {
           project,
           diagnostics,
           imports,
+          timelines,
           exports: compileResult.exports,
         },
         { status: 400 },
@@ -305,6 +314,7 @@ export const POST = async (request: Request) => {
       project,
       diagnostics,
       imports,
+      timelines,
       exports: compileResult.exports,
     });
   } catch (caught) {
