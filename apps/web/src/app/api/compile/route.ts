@@ -7,6 +7,7 @@ import {
   parseCArray,
   parseProjectJson,
   projectFromPayloads,
+  renderSelectorContextView,
   renderWaveformTimeline,
   ValidationError,
 } from "@hsepdmagic/core";
@@ -216,6 +217,14 @@ const timelineReports = (project: EpdLutProject) =>
     ...renderWaveformTimeline(set.waveform),
   }));
 
+const selectorViewReports = (
+  project: EpdLutProject,
+  profile: ControllerProfile,
+) =>
+  [...(profile.selectorContexts ?? []), ...project.selectorContexts].map(
+    renderSelectorContextView,
+  );
+
 const importReports = (project: EpdLutProject, profile: ControllerProfile) =>
   project.rawArtifacts.map((artifact) => {
     const inspection = inspectRawArtifactRoundTrip(artifact, profile);
@@ -284,6 +293,7 @@ export const POST = async (request: Request) => {
 
     const imports = importReports(project, profile);
     const timelines = timelineReports(project);
+    const selectorViews = selectorViewReports(project, profile);
     const compileResult = compileProjectExportsResult(
       project,
       profile,
@@ -303,6 +313,7 @@ export const POST = async (request: Request) => {
           diagnostics,
           imports,
           timelines,
+          selectorViews,
           exports: compileResult.exports,
         },
         { status: 400 },
@@ -315,6 +326,7 @@ export const POST = async (request: Request) => {
       diagnostics,
       imports,
       timelines,
+      selectorViews,
       exports: compileResult.exports,
     });
   } catch (caught) {
