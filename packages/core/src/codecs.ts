@@ -60,10 +60,34 @@ export const parseCArray = (source: string): number[] => {
       ? withoutComments.slice(open + 1, close)
       : withoutComments;
   const numberPattern = /[+-]?0x[\da-f]+|[+-]?\d+/gi;
-  const tokens = body.match(numberPattern) ?? [];
-  const invalid = body.replace(numberPattern, "").replace(/[,\s]/g, "");
-  if (invalid.length > 0) {
-    throw new Error(`invalid C array token: ${invalid}`);
+  const tokens: string[] = [];
+  let previousEnd = 0;
+
+  for (const match of body.matchAll(numberPattern)) {
+    const token = match[0];
+    const start = match.index ?? 0;
+    const separator = body.slice(previousEnd, start).replace(/\s/g, "");
+
+    if (tokens.length === 0) {
+      if (separator.length > 0) {
+        throw new Error(`invalid C array token: ${separator}`);
+      }
+    } else if (separator.length === 0) {
+      throw new Error(`missing C array comma before ${token}`);
+    } else if (separator !== ",") {
+      throw new Error(`invalid C array token: ${separator}`);
+    }
+
+    tokens.push(token);
+    previousEnd = start + token.length;
+  }
+
+  const trailing = body.slice(previousEnd).replace(/\s/g, "");
+  if (
+    (tokens.length === 0 && trailing.length > 0) ||
+    (tokens.length > 0 && trailing !== "" && trailing !== ",")
+  ) {
+    throw new Error(`invalid C array token: ${trailing}`);
   }
 
   return normalizeBytes(

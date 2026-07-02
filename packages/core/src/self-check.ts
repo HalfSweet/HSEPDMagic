@@ -76,6 +76,17 @@ assert(
   })(),
   "C array parser rejects malformed hex tokens",
 );
+assert(
+  (() => {
+    try {
+      parseCArray("{ 1 2 }");
+      return false;
+    } catch {
+      return true;
+    }
+  })(),
+  "C array parser rejects missing separators",
+);
 
 assertNoErrors(validateSelectorContext(ssdBwrTargetColorContext));
 assertNoErrors(validateControllerProfile(ssd1677Profile));
