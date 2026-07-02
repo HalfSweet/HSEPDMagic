@@ -466,6 +466,16 @@ assert(
     ...ssd1677Profile,
     rawByteLayout: {
       ...ssdRawLayout,
+      byteRanges: [{ label: "", offset: 0, length: 1 }],
+    },
+  }).some((diagnostic) => diagnostic.code === "profile.emptyByteRangeLabel"),
+  "profile validator catches empty byte range labels",
+);
+assert(
+  validateControllerProfile({
+    ...ssd1677Profile,
+    rawByteLayout: {
+      ...ssdRawLayout,
       byteRanges: [{ label: "empty", offset: 0, length: 0 }],
     },
   }).some((diagnostic) => diagnostic.code === "profile.invalidByteRange"),
@@ -1597,6 +1607,16 @@ assert(
     layoutProfile,
   ).some((diagnostic) => diagnostic.code === "codec.duplicateByteRangeLabel"),
   "raw artifact validator catches duplicate byte range labels",
+);
+assert(
+  validateRawArtifactWithProfile(
+    {
+      ...decoded.rawArtifact,
+      byteRanges: [{ label: "", offset: 0, length: 1 }],
+    },
+    layoutProfile,
+  ).some((diagnostic) => diagnostic.code === "codec.emptyByteRangeLabel"),
+  "raw artifact validator catches empty byte range labels",
 );
 assert(
   validateRawArtifactWithProfile(

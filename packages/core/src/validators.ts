@@ -191,6 +191,16 @@ const validateRawByteLayoutShape = (
   const rangeLabels = new Set<string>();
 
   layout.byteRanges?.forEach((range, index) => {
+    if (range.label.trim() === "") {
+      diagnostics.push(
+        error(
+          "profile.emptyByteRangeLabel",
+          "byte range label must not be empty",
+          `${path}.byteRanges.${index}.label`,
+        ),
+      );
+    }
+
     if (rangeLabels.has(range.label)) {
       diagnostics.push(
         error(
@@ -1547,6 +1557,16 @@ export const validateRawArtifactWithProfile = (
   const artifactRangeLabels = new Set<string>();
   const artifactRangeOffsets = new Map<number, string>();
   artifact.byteRanges?.forEach((range, index) => {
+    if (range.label.trim() === "") {
+      diagnostics.push(
+        error(
+          "codec.emptyByteRangeLabel",
+          "byte range label must not be empty",
+          `byteRanges.${index}.label`,
+        ),
+      );
+    }
+
     if (artifactRangeLabels.has(range.label)) {
       diagnostics.push(
         error(
@@ -1669,6 +1689,16 @@ export const validateRawArtifactWithProfile = (
   const layoutRangeOffsets = new Map<number, string>();
   const layoutRangeLimit = layout.payloadLength ?? artifact.bytes.length;
   layout.byteRanges?.forEach((range, index) => {
+    if (range.label.trim() === "") {
+      diagnostics.push(
+        error(
+          "codec.emptyByteRangeLabel",
+          "byte range label must not be empty",
+          `rawByteLayout.byteRanges.${index}.label`,
+        ),
+      );
+    }
+
     if (layoutRangeLabels.has(range.label)) {
       diagnostics.push(
         error(
