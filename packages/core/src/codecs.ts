@@ -459,6 +459,12 @@ const encodeUcStateTablePayload = (
       throw new Error(`UC state ${index} must contain 4 frame fields`);
     }
 
+    if ((state.flags?.length ?? 0) > 0) {
+      throw new Error(
+        `tracks.${track.id}.states.${index}.flags are not codegen-ready for raw byte output`,
+      );
+    }
+
     bytes.push(
       packUcLevelSelection(state.levelSelection),
       ...state.frames.map((frame, frameIndex) =>

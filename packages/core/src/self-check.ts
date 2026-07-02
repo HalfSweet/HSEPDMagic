@@ -931,6 +931,39 @@ assert(
   })(),
   "UC8179 waveform encoder rejects unlowered encoded specials",
 );
+assert(
+  (() => {
+    try {
+      encodeWaveformPayload(
+        "uc8179-lutkw-flagged-state",
+        {
+          ...uc8179KwWaveform,
+          tracks: [
+            {
+              ...uc8179KwTrack,
+              states: [
+                {
+                  ...uc8179KwState,
+                  flags: ["profileDefined"],
+                },
+                ...uc8179KwStates.slice(1),
+              ],
+            },
+          ],
+        },
+        uc8179Profile,
+        "uc8179.lutkw",
+      );
+      return false;
+    } catch (caught) {
+      return (
+        caught instanceof Error &&
+        caught.message.includes("flags are not codegen-ready")
+      );
+    }
+  })(),
+  "UC8179 waveform encoder rejects unlowered state flags",
+);
 
 const uc8179MismatchedBindingProject: EpdLutProject = {
   schemaVersion: 1,
