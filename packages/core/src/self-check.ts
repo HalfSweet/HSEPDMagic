@@ -14,6 +14,8 @@ import {
 } from "./profiles.js";
 import {
   compileProjectArtifacts,
+  compileProjectExports,
+  exportRawArtifact,
   formatProjectJson,
   parseProjectJson,
   projectFromPayloads,
@@ -1162,6 +1164,16 @@ assert(
     ssd1677Bytes.join(","),
   "SSD1677 project compiler round-trips shared timing payload",
 );
+const ssd1677Export = exportRawArtifact(ssd1677Compiled, ssd1677Profile);
+assert(ssd1677Export.commandByte === 0x32, "SSD1677 export includes command");
+assert(
+  parseCArray(ssd1677Export.cArray).join(",") === ssd1677Bytes.join(","),
+  "SSD1677 export emits parseable C array",
+);
+assert(
+  ssd1677Export.cIdentifier === "ssd1677_imported_ssd1677_writeLutRegister",
+  "SSD1677 export derives a C identifier from artifact id",
+);
 
 const uc8179KwBytes = Array.from({ length: 10 }, (_, state) => [
   0b00011011,
@@ -1654,6 +1666,25 @@ assert(
     encodeRawPayload(uc8179CompiledKw, uc8179Profile).join(",") ===
       uc8179KwBytes.join(","),
   "project compiler round-trips imported KW payload",
+);
+const uc8179CompiledExports = compileProjectExports(
+  uc8179Project,
+  uc8179Profile,
+  { cIdentifierPrefix: "demo-", cColumns: 6 },
+);
+const uc8179KwExport = uc8179CompiledExports.find(
+  (artifact) => artifact.layoutId === "uc8179.lutkw",
+);
+assert(
+  uc8179KwExport !== undefined &&
+    uc8179KwExport.commandByte === 0x22 &&
+    uc8179KwExport.cIdentifier === "demo_uc8179_imported_uc8179_lutkw",
+  "project export compiler emits command and sanitized C identifier",
+);
+assert(
+  uc8179KwExport !== undefined &&
+    parseCArray(uc8179KwExport.cArray).join(",") === uc8179KwBytes.join(","),
+  "project export compiler emits parseable KW C array",
 );
 assert(
   uc8179CompiledWk !== undefined &&

@@ -1,4 +1,9 @@
-import { decodeRawPayload, encodeWaveformPayload } from "./codecs.js";
+import {
+  decodeRawPayload,
+  encodeRawPayload,
+  encodeWaveformPayload,
+  formatCArray,
+} from "./codecs.js";
 import {
   assertNoErrors,
   findPayloadLayout,
@@ -28,6 +33,27 @@ export interface CompileProjectOptions {
   readonly waveformSetId?: string;
   readonly layoutIds?: readonly string[];
   readonly artifactIdPrefix?: string;
+}
+
+export interface ExportRawArtifactOptions {
+  readonly cIdentifier?: string;
+  readonly cColumns?: number;
+}
+
+export interface CompileProjectExportOptions extends CompileProjectOptions {
+  readonly cIdentifierPrefix?: string;
+  readonly cColumns?: number;
+}
+
+export interface RawArtifactExport {
+  readonly id: string;
+  readonly profileId: string;
+  readonly layoutId?: string;
+  readonly payloadKind: PayloadKind;
+  readonly commandByte?: number;
+  readonly bytes: readonly number[];
+  readonly cIdentifier: string;
+  readonly cArray: string;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -114,6 +140,13 @@ const matchingLayouts = (
   return layouts.filter(
     (layout) => !layout.trackId || trackIds.has(layout.trackId),
   );
+};
+
+const cIdentifierFromId = (id: string): string => {
+  const normalized = id.replace(/\W/g, "_").replace(/_+/g, "_");
+  const identifier = normalized.length > 0 ? normalized : "lut";
+
+  return /^[A-Za-z_]/.test(identifier) ? identifier : `lut_${identifier}`;
 };
 
 export const projectFromPayloads = (
@@ -204,6 +237,45 @@ export const compileProjectArtifacts = (
     );
   });
 };
+
+export const exportRawArtifact = (
+  artifact: RawArtifact,
+  profile: ControllerProfile,
+  options: ExportRawArtifactOptions = {},
+): RawArtifactExport => {
+  const bytes = [...encodeRawPayload(artifact, profile)];
+  const layout = artifact.layoutId
+    ? findPayloadLayout(profile, artifact.layoutId)
+    : undefined;
+  const cIdentifier = options.cIdentifier ?? cIdentifierFromId(artifact.id);
+
+  return {
+    id: artifact.id,
+    profileId: artifact.profileId,
+    ...(artifact.layoutId ? { layoutId: artifact.layoutId } : {}),
+    payloadKind: artifact.payloadKind,
+    ...(layout?.commandByte !== undefined
+      ? { commandByte: layout.commandByte }
+      : {}),
+    bytes,
+    cIdentifier,
+    cArray: formatCArray(cIdentifier, bytes, options.cColumns),
+  };
+};
+
+export const compileProjectExports = (
+  project: EpdLutProject,
+  profile: ControllerProfile,
+  options: CompileProjectExportOptions = {},
+): RawArtifactExport[] =>
+  compileProjectArtifacts(project, profile, options).map((artifact) =>
+    exportRawArtifact(artifact, profile, {
+      cIdentifier: cIdentifierFromId(
+        `${options.cIdentifierPrefix ?? ""}${artifact.id}`,
+      ),
+      ...(options.cColumns !== undefined ? { cColumns: options.cColumns } : {}),
+    }),
+  );
 
 export const formatProjectJson = (
   project: EpdLutProject,
