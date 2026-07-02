@@ -100,6 +100,16 @@ const validateEncodedByte = (
     );
   }
 
+  if (value.semantic !== undefined && !Number.isFinite(value.semantic)) {
+    diagnostics.push(
+      error(
+        "waveform.invalidEncodedSemantic",
+        `encoded semantic value must be a finite number: ${value.semantic}`,
+        `${path}.semantic`,
+      ),
+    );
+  }
+
   return diagnostics;
 };
 

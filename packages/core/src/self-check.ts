@@ -525,6 +525,27 @@ assert(
   validateWaveformWithProfile(
     {
       ...waveform,
+      sharedTiming: [
+        {
+          index: 0,
+          repeat: { raw: 1, special: "none" },
+          phases: [
+            {
+              label: "phase0",
+              frames: { raw: 1, semantic: Number.NaN, special: "none" },
+            },
+          ],
+        },
+      ],
+    },
+    ssd1677Profile,
+  ).some((diagnostic) => diagnostic.code === "waveform.invalidEncodedSemantic"),
+  "waveform validator catches invalid encoded semantic values",
+);
+assert(
+  validateWaveformWithProfile(
+    {
+      ...waveform,
       tracks: [{ ...firstWaveformTrack, states: [] }],
     },
     ssd1677Profile,
