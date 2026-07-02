@@ -41,8 +41,13 @@ export const rawArtifactFromBytes = (
   bytes: normalizeBytes(bytes),
 });
 
-export const bytesFromRawArtifact = (artifact: RawArtifact): Uint8Array =>
-  Uint8Array.from(normalizeBytes(artifact.bytes));
+export const bytesFromRawArtifact = (artifact: RawArtifact): Uint8Array => {
+  if (artifact.kind === "otpDumpReadOnly") {
+    throw new Error(`raw artifact ${artifact.id} is read-only`);
+  }
+
+  return Uint8Array.from(normalizeBytes(artifact.bytes));
+};
 
 export const parseCArray = (source: string): number[] => {
   const withoutComments = source
@@ -394,9 +399,6 @@ export const encodeRawPayload = (
 ): Uint8Array => {
   assertNoErrors(validateControllerProfile(profile));
   assertNoErrors(validateRawArtifactWithProfile(artifact, profile));
-  if (artifact.kind === "otpDumpReadOnly") {
-    throw new Error(`raw artifact ${artifact.id} is read-only`);
-  }
 
   return bytesFromRawArtifact(artifact);
 };

@@ -1,4 +1,5 @@
 import {
+  bytesFromRawArtifact,
   decodeRawPayload,
   encodeRawPayload,
   encodeWaveformPayload,
@@ -1439,16 +1440,13 @@ assertNoErrors(
 assert(
   (() => {
     try {
-      encodeRawPayload(
-        { ...decoded.rawArtifact, kind: "otpDumpReadOnly" },
-        layoutProfile,
-      );
+      bytesFromRawArtifact({ ...decoded.rawArtifact, kind: "otpDumpReadOnly" });
       return false;
     } catch (caught) {
       return caught instanceof Error && caught.message.includes("is read-only");
     }
   })(),
-  "raw payload encoder rejects read-only OTP artifacts",
+  "raw artifact byte export rejects read-only OTP artifacts",
 );
 assert(
   (() => {
