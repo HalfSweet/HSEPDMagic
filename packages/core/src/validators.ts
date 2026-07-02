@@ -1322,6 +1322,16 @@ export const validateRawArtifactWithProfile = (
     );
   }
 
+  if (!payloadKindValues.has(artifact.payloadKind)) {
+    diagnostics.push(
+      error(
+        "codec.invalidPayloadKind",
+        `payload kind is not supported: ${artifact.payloadKind}`,
+        "payloadKind",
+      ),
+    );
+  }
+
   if (!profile.payloadKinds.includes(artifact.payloadKind)) {
     diagnostics.push(
       error(
