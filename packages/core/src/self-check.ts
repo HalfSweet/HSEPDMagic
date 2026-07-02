@@ -713,6 +713,16 @@ assert(
   ).some((diagnostic) => diagnostic.code === "waveform.invalidTrackRole"),
   "waveform validator catches invalid track roles",
 );
+assert(
+  validateWaveformWithProfile(
+    {
+      ...waveform,
+      rawBindings: { "missing-track": "raw-artifact" },
+    },
+    ssd1677Profile,
+  ).some((diagnostic) => diagnostic.code === "waveform.unknownRawBindingTrack"),
+  "waveform validator catches unknown raw binding tracks",
+);
 const customSourcePalette = {
   ...firstSsdPalette,
   id: "custom.source",

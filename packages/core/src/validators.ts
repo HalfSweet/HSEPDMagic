@@ -1047,6 +1047,18 @@ export const validateWaveformWithProfile = (
     });
   });
 
+  Object.keys(waveform.rawBindings ?? {}).forEach((trackId) => {
+    if (!waveformTrackIds.has(trackId)) {
+      diagnostics.push(
+        error(
+          "waveform.unknownRawBindingTrack",
+          `raw binding references unknown track ${trackId}`,
+          `rawBindings.${trackId}`,
+        ),
+      );
+    }
+  });
+
   waveform.sharedTiming?.forEach((group, groupIndex) => {
     if (group.index !== groupIndex) {
       diagnostics.push(
