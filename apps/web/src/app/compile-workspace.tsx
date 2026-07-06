@@ -672,6 +672,41 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
     }
   };
 
+  const loadPayloadFile = (input: HTMLInputElement) => {
+    const file = input.files?.[0];
+
+    input.value = "";
+
+    if (!file) {
+      return;
+    }
+
+    const lowerName = file.name.toLowerCase();
+    const source =
+      lowerName.endsWith(".bin") || file.type === "application/octet-stream"
+        ? file
+            .arrayBuffer()
+            .then((buffer) =>
+              cArrayFromBytes("input_lut", [...new Uint8Array(buffer)], 12),
+            )
+        : file.text();
+
+    void source
+      .then((content) => {
+        setPayloadSource(content);
+        setExports([]);
+        setImports([]);
+        setDiagnostics([]);
+        setProjectSource("");
+        setTimelines([]);
+        setSelectorViews([]);
+        setError(undefined);
+      })
+      .catch((caught: unknown) => {
+        setError(caught instanceof Error ? caught.message : "file load failed");
+      });
+  };
+
   const loadTextFile = (
     input: HTMLInputElement,
     onLoad: (content: string) => void,
@@ -773,20 +808,9 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
               <input
                 ref={payloadFileInputRef}
                 type="file"
-                accept=".c,.h,.txt,text/plain,text/x-c"
+                accept=".bin,.c,.h,.txt,application/octet-stream,text/plain,text/x-c"
                 className="hidden"
-                onChange={(event) =>
-                  loadTextFile(event.currentTarget, (content) => {
-                    setPayloadSource(content);
-                    setExports([]);
-                    setImports([]);
-                    setDiagnostics([]);
-                    setProjectSource("");
-                    setTimelines([]);
-                    setSelectorViews([]);
-                    setError(undefined);
-                  })
-                }
+                onChange={(event) => loadPayloadFile(event.currentTarget)}
               />
               <Button
                 type="button"
