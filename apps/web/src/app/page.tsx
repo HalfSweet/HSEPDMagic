@@ -12,7 +12,6 @@ import {
   builtInProfiles,
   validateControllerProfile,
   validateSelectorContext,
-  validateWaveformWithProfile,
 } from "@hsepdmagic/core";
 
 import { buttonVariants } from "@/components/ui/button";
@@ -34,26 +33,11 @@ const profileReports = builtInProfiles.map((profile) => {
   const profileDiagnostics = validateControllerProfile(profile);
   const selectorDiagnostics =
     profile.selectorContexts?.flatMap(validateSelectorContext) ?? [];
-  const waveformDiagnostics = validateWaveformWithProfile(
-    {
-      id: `${profile.id}-empty-workspace`,
-      storageModel: profile.storageModels[0],
-      tracks: profile.trackDefinitions.map((track) => ({
-        id: track.id,
-        rawName: track.rawName,
-        role: track.role,
-        levelPaletteId: track.paletteId,
-      })),
-      levelPalettes: profile.levelPalettes,
-    },
-    profile,
-  );
 
   return {
     profile,
     profileDiagnostics,
     selectorDiagnostics,
-    waveformDiagnostics,
   };
 });
 
@@ -141,16 +125,10 @@ export default function Home() {
 
         <section className="grid gap-4 lg:grid-cols-2">
           {profileReports.map(
-            ({
-              profile,
-              profileDiagnostics,
-              selectorDiagnostics,
-              waveformDiagnostics,
-            }) => {
+            ({ profile, profileDiagnostics, selectorDiagnostics }) => {
               const diagnostics = [
                 ...profileDiagnostics,
                 ...selectorDiagnostics,
-                ...waveformDiagnostics,
               ];
               const hasErrors = diagnostics.some(
                 (diagnostic) => diagnostic.severity === "error",
