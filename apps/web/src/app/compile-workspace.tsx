@@ -281,6 +281,23 @@ const artifactJson = (artifact: CompileArtifactExport): string =>
     bytes: artifact.bytes,
   });
 
+const artifactCHeader = (artifact: CompileArtifactExport): string => {
+  const lines = [
+    `/* ${artifact.profileId}${artifact.layoutId ? ` ${artifact.layoutId}` : ""} */`,
+    ...(artifact.commandByte !== undefined
+      ? [
+          `#define ${artifact.cIdentifier.toUpperCase()}_COMMAND ${byteLiteral(
+            artifact.commandByte,
+          )}`,
+          "",
+        ]
+      : []),
+    artifact.cArray,
+  ];
+
+  return `${lines.join("\n")}\n`;
+};
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -1373,7 +1390,7 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
                   onClick={() =>
                     downloadText(
                       `${outputBaseName}.h`,
-                      selectedExport?.cArray ?? "",
+                      selectedExport ? artifactCHeader(selectedExport) : "",
                       "text/x-c",
                     )
                   }
