@@ -457,11 +457,6 @@ const bitRangeLabel = (bitRange: readonly [number, number] | undefined) =>
 const byteValueLabel = (byte: number | undefined): string =>
   byte === undefined ? "-" : byteLiteral(byte);
 
-const encodedLabel = (value: CompileEncodedNumber): string =>
-  value.special === "none"
-    ? String(value.raw)
-    : `${value.raw}/${value.special}`;
-
 const levelLabel = (level: CompileLevelRef): string =>
   `${level.displayName} (${level.rawCode})`;
 
@@ -475,6 +470,96 @@ const diagnosticTone = (severity: string): string => {
 
   return "border-cyan-200 bg-cyan-50 text-cyan-800";
 };
+
+const encodedPath =
+  (
+    waveformSetId: string | undefined,
+    entry: CompileTimelineEntry,
+    field: "frames" | "repeat",
+  ) =>
+  (project: CompileProjectDocument): Record<string, unknown> | undefined => {
+    const sets = project.waveformSets;
+
+    if (!Array.isArray(sets)) {
+      return undefined;
+    }
+
+    const fallbackSet =
+      sets.find(
+        (candidate) => isRecord(candidate) && candidate.id === waveformSetId,
+      ) ?? sets[0];
+
+    if (!isRecord(fallbackSet) || !isRecord(fallbackSet.waveform)) {
+      return undefined;
+    }
+
+    const waveform = fallbackSet.waveform;
+    const storageModel = optionalString(waveform, "storageModel");
+
+    if (storageModel === "ucPerTrackStateTable") {
+      const tracks = waveform.tracks;
+
+      if (!Array.isArray(tracks) || entry.stateIndex === undefined) {
+        return undefined;
+      }
+
+      const trackId = entry.path.split(".states.")[0]?.slice("tracks.".length);
+      const track = tracks.find(
+        (candidate) => isRecord(candidate) && candidate.id === trackId,
+      );
+
+      if (!isRecord(track) || !Array.isArray(track.states)) {
+        return undefined;
+      }
+
+      const state = track.states.find(
+        (candidate) =>
+          isRecord(candidate) && candidate.index === entry.stateIndex,
+      );
+
+      if (!isRecord(state)) {
+        return undefined;
+      }
+
+      if (field === "repeat") {
+        return isRecord(state.repeat) ? state.repeat : undefined;
+      }
+
+      return Array.isArray(state.frames) &&
+        isRecord(state.frames[entry.phaseIndex])
+        ? state.frames[entry.phaseIndex]
+        : undefined;
+    }
+
+    if (storageModel === "ssdSharedTiming") {
+      const groups = waveform.sharedTiming;
+
+      if (!Array.isArray(groups) || entry.groupIndex === undefined) {
+        return undefined;
+      }
+
+      const group = groups.find(
+        (candidate) =>
+          isRecord(candidate) && candidate.index === entry.groupIndex,
+      );
+
+      if (!isRecord(group)) {
+        return undefined;
+      }
+
+      if (field === "repeat") {
+        return isRecord(group.repeat) ? group.repeat : undefined;
+      }
+
+      return Array.isArray(group.phases) &&
+        isRecord(group.phases[entry.phaseIndex]) &&
+        isRecord(group.phases[entry.phaseIndex].frames)
+        ? group.phases[entry.phaseIndex].frames
+        : undefined;
+    }
+
+    return undefined;
+  };
 
 export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
   const payloadFileInputRef = useRef<HTMLInputElement>(null);
@@ -669,6 +754,45 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
       });
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "compile failed");
+    }
+  };
+
+  const updateTimelineRaw = (
+    entry: CompileTimelineEntry,
+    field: "frames" | "repeat",
+    value: string,
+  ) => {
+    const nextRaw = Number(value);
+
+    if (!Number.isInteger(nextRaw) || nextRaw < 0 || nextRaw > 255) {
+      setError("raw value must be an integer from 0 to 255");
+      return;
+    }
+
+    try {
+      const project = JSON.parse(projectSource) as CompileProjectDocument;
+      const target = encodedPath(
+        selectedTimeline?.waveformSetId,
+        entry,
+        field,
+      )(project);
+
+      if (!target) {
+        throw new Error(`cannot locate ${field} in project JSON`);
+      }
+
+      target.raw = nextRaw;
+      if (typeof target.semantic === "number") {
+        target.semantic = nextRaw;
+      }
+
+      setProjectSource(formatJson(project));
+      setExports([]);
+      setImports([]);
+      setDiagnostics([]);
+      setError(undefined);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "edit failed");
     }
   };
 
@@ -1282,10 +1406,38 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
                         {levelLabel(entry.level)}
                       </td>
                       <td className="whitespace-nowrap px-3 py-2 text-zinc-700">
-                        {encodedLabel(entry.frames)}
+                        <input
+                          type="number"
+                          min={0}
+                          max={255}
+                          defaultValue={entry.frames.raw}
+                          aria-label={`${entry.path} frames`}
+                          onBlur={(event) =>
+                            updateTimelineRaw(
+                              entry,
+                              "frames",
+                              event.currentTarget.value,
+                            )
+                          }
+                          className="h-7 w-16 rounded-md border border-zinc-300 bg-white px-2 font-mono text-xs text-zinc-900 outline-none transition focus:border-emerald-600 focus:ring-3 focus:ring-emerald-600/20"
+                        />
                       </td>
                       <td className="whitespace-nowrap px-3 py-2 text-zinc-700">
-                        {encodedLabel(entry.repeat)}
+                        <input
+                          type="number"
+                          min={0}
+                          max={255}
+                          defaultValue={entry.repeat.raw}
+                          aria-label={`${entry.path} repeat`}
+                          onBlur={(event) =>
+                            updateTimelineRaw(
+                              entry,
+                              "repeat",
+                              event.currentTarget.value,
+                            )
+                          }
+                          className="h-7 w-16 rounded-md border border-zinc-300 bg-white px-2 font-mono text-xs text-zinc-900 outline-none transition focus:border-emerald-600 focus:ring-3 focus:ring-emerald-600/20"
+                        />
                       </td>
                     </tr>
                   ))}
