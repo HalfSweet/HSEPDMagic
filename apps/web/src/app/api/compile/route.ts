@@ -1,20 +1,15 @@
 import { NextResponse } from "next/server";
 
 import {
-  compileProjectExportsResult,
+  compileProjectInspectionResult,
   getProfile,
-  inspectRawArtifactRoundTrip,
   parseCArray,
   parseProjectJson,
   projectFromPayloads,
-  renderSelectorContextView,
-  renderWaveformTimeline,
   ValidationError,
 } from "@hsepdmagic/core";
 import type {
   CompileProjectExportOptions,
-  ControllerProfile,
-  EpdLutProject,
   PayloadKind,
   ProjectPayloadInput,
   ValidationDiagnostic,
@@ -211,38 +206,6 @@ const compileOptions = (
   };
 };
 
-const timelineReports = (project: EpdLutProject) =>
-  project.waveformSets.map((set) => ({
-    waveformSetId: set.id,
-    ...renderWaveformTimeline(set.waveform),
-  }));
-
-const selectorViewReports = (
-  project: EpdLutProject,
-  profile: ControllerProfile,
-) =>
-  [...(profile.selectorContexts ?? []), ...project.selectorContexts].map(
-    renderSelectorContextView,
-  );
-
-const importReports = (project: EpdLutProject, profile: ControllerProfile) =>
-  project.rawArtifacts.map((artifact) => {
-    const inspection = inspectRawArtifactRoundTrip(artifact, profile);
-
-    return {
-      id: artifact.id,
-      ...(artifact.layoutId ? { layoutId: artifact.layoutId } : {}),
-      diagnostics: inspection.diagnostics,
-      traces: inspection.traces,
-      roundTrip: {
-        waveformRoundTrip: inspection.waveformRoundTrip,
-        originalLength: inspection.originalLength,
-        encodedLength: inspection.encodedLength,
-        differences: inspection.differences,
-      },
-    };
-  });
-
 export const POST = async (request: Request) => {
   try {
     const body: unknown = await request.json();
@@ -291,18 +254,12 @@ export const POST = async (request: Request) => {
       );
     }
 
-    const imports = importReports(project, profile);
-    const timelines = timelineReports(project);
-    const selectorViews = selectorViewReports(project, profile);
-    const compileResult = compileProjectExportsResult(
+    const compileResult = compileProjectInspectionResult(
       project,
       profile,
       compileOptions(body.options),
     );
-    const diagnostics = [
-      ...imports.flatMap((entry) => entry.diagnostics),
-      ...compileResult.diagnostics,
-    ];
+    const diagnostics = compileResult.diagnostics;
 
     if (hasDiagnosticErrors(diagnostics)) {
       return NextResponse.json(
@@ -311,9 +268,9 @@ export const POST = async (request: Request) => {
           profileId: profile.id,
           project,
           diagnostics,
-          imports,
-          timelines,
-          selectorViews,
+          imports: compileResult.imports,
+          timelines: compileResult.timelines,
+          selectorViews: compileResult.selectorViews,
           exports: compileResult.exports,
         },
         { status: 400 },
@@ -324,9 +281,9 @@ export const POST = async (request: Request) => {
       profileId: profile.id,
       project,
       diagnostics,
-      imports,
-      timelines,
-      selectorViews,
+      imports: compileResult.imports,
+      timelines: compileResult.timelines,
+      selectorViews: compileResult.selectorViews,
       exports: compileResult.exports,
     });
   } catch (caught) {
