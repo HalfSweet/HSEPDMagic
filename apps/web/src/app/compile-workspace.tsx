@@ -3,12 +3,14 @@
 import {
   AlertTriangle,
   CheckCircle2,
+  Download,
   FileCode2,
   Play,
   RefreshCcw,
   Table2,
+  Upload,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 
@@ -214,6 +216,44 @@ const samplePayload = (
 const formatJson = (value: unknown): string =>
   `${JSON.stringify(value, null, 2)}\n`;
 
+const downloadBlob = (filename: string, blob: Blob) => {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+};
+
+const downloadText = (filename: string, content: string, type: string) => {
+  if (content.length === 0) {
+    return;
+  }
+
+  downloadBlob(filename, new Blob([content], { type }));
+};
+
+const downloadBytes = (filename: string, bytes: readonly number[]) => {
+  if (bytes.length === 0) {
+    return;
+  }
+
+  const data = Uint8Array.from(bytes);
+
+  downloadBlob(
+    filename,
+    new Blob(
+      [data.buffer.slice(data.byteOffset, data.byteOffset + data.length)],
+      {
+        type: "application/octet-stream",
+      },
+    ),
+  );
+};
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -396,6 +436,8 @@ const levelLabel = (level: CompileLevelRef): string =>
   `${level.displayName} (${level.rawCode})`;
 
 export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
+  const payloadFileInputRef = useRef<HTMLInputElement>(null);
+  const projectFileInputRef = useRef<HTMLInputElement>(null);
   const firstProfile = profiles[0];
   const firstLayout = firstProfile?.layouts[0];
   const [profileId, setProfileId] = useState(firstProfile?.id ?? "");
@@ -429,6 +471,8 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
   const selectedImport = imports[0];
   const selectedTimeline = timelines[0];
   const selectedSelectorView = selectorViews[0];
+  const outputBaseName =
+    selectedExport?.cIdentifier ?? `${selectedProfile?.id ?? "profile"}-lut`;
   const visibleTraces = selectedImport?.traces.slice(0, 64) ?? [];
   const visibleDifferences =
     selectedImport?.roundTrip.differences.slice(0, 32) ?? [];
@@ -574,6 +618,26 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
     }
   };
 
+  const loadTextFile = (
+    input: HTMLInputElement,
+    onLoad: (content: string) => void,
+  ) => {
+    const file = input.files?.[0];
+
+    input.value = "";
+
+    if (!file) {
+      return;
+    }
+
+    void file
+      .text()
+      .then(onLoad)
+      .catch((caught: unknown) => {
+        setError(caught instanceof Error ? caught.message : "file load failed");
+      });
+  };
+
   return (
     <section className="grid gap-4 rounded-lg border border-zinc-200 bg-white p-4 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -644,9 +708,43 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
             </label>
           </div>
 
-          <label className="grid gap-1.5 text-sm font-medium text-zinc-700">
-            Payload
+          <div className="grid gap-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label
+                htmlFor="payload-source"
+                className="text-sm font-medium text-zinc-700"
+              >
+                Payload
+              </label>
+              <input
+                ref={payloadFileInputRef}
+                type="file"
+                accept=".c,.h,.txt,text/plain,text/x-c"
+                className="hidden"
+                onChange={(event) =>
+                  loadTextFile(event.currentTarget, (content) => {
+                    setPayloadSource(content);
+                    setExports([]);
+                    setImports([]);
+                    setProjectSource("");
+                    setTimelines([]);
+                    setSelectorViews([]);
+                    setError(undefined);
+                  })
+                }
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => payloadFileInputRef.current?.click()}
+              >
+                <Upload className="size-3.5" />
+                Load
+              </Button>
+            </div>
             <textarea
+              id="payload-source"
               value={payloadSource}
               onChange={(event) => {
                 setPayloadSource(event.target.value);
@@ -660,7 +758,7 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
               spellCheck={false}
               className="min-h-80 resize-y rounded-md border border-zinc-300 bg-zinc-950 p-3 font-mono text-xs leading-5 text-zinc-50 outline-none transition focus:border-cyan-600 focus:ring-3 focus:ring-cyan-600/20"
             />
-          </label>
+          </div>
 
           <div className="grid gap-2 rounded-md border border-zinc-200 bg-zinc-50 p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -668,18 +766,61 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
                 <FileCode2 className="size-4 text-emerald-700" />
                 Waveform Editor
               </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  void compileProject();
-                }}
-                disabled={isCompiling || projectSource.length === 0}
-              >
-                <Play className="size-3.5" />
-                Compile IR
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  ref={projectFileInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  className="hidden"
+                  onChange={(event) =>
+                    loadTextFile(event.currentTarget, (content) => {
+                      setProjectSource(content);
+                      setExports([]);
+                      setImports([]);
+                      setTimelines([]);
+                      setSelectorViews([]);
+                      setError(undefined);
+                    })
+                  }
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => projectFileInputRef.current?.click()}
+                >
+                  <Upload className="size-3.5" />
+                  Load
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    downloadText(
+                      `${selectedProfile.id}-${selectedLayout.id}-project.json`,
+                      projectSource,
+                      "application/json",
+                    )
+                  }
+                  disabled={projectSource.length === 0}
+                >
+                  <Download className="size-3.5" />
+                  Save
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    void compileProject();
+                  }}
+                  disabled={isCompiling || projectSource.length === 0}
+                >
+                  <Play className="size-3.5" />
+                  Compile IR
+                </Button>
+              </div>
             </div>
             <textarea
               value={projectSource}
@@ -753,15 +894,55 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
             </div>
           )}
 
-          <label className="grid gap-1.5 text-sm font-medium text-zinc-700">
-            C array
+          <div className="grid gap-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label
+                htmlFor="c-array-output"
+                className="text-sm font-medium text-zinc-700"
+              >
+                C array
+              </label>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    downloadBytes(
+                      `${outputBaseName}.bin`,
+                      selectedExport?.bytes ?? [],
+                    )
+                  }
+                  disabled={!selectedExport}
+                >
+                  <Download className="size-3.5" />
+                  Raw
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    downloadText(
+                      `${outputBaseName}.h`,
+                      selectedExport?.cArray ?? "",
+                      "text/x-c",
+                    )
+                  }
+                  disabled={!selectedExport}
+                >
+                  <Download className="size-3.5" />C
+                </Button>
+              </div>
+            </div>
             <textarea
+              id="c-array-output"
               value={selectedExport?.cArray ?? ""}
               readOnly
               spellCheck={false}
               className="min-h-80 resize-y rounded-md border border-zinc-300 bg-zinc-50 p-3 font-mono text-xs leading-5 text-zinc-900 outline-none"
             />
-          </label>
+          </div>
 
           <div className="overflow-hidden rounded-md border border-zinc-200 bg-white">
             <div className="flex items-center justify-between gap-3 border-b border-zinc-200 bg-zinc-50 px-3 py-2">
