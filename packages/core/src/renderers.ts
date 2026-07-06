@@ -106,6 +106,21 @@ const errorDiagnostic = (message: string): ValidationDiagnostic => ({
   message,
 });
 
+const roundTripDifferenceDiagnostic = (
+  differences: readonly ByteDifference[],
+): ValidationDiagnostic => {
+  const firstDifference = differences[0];
+
+  return {
+    severity: "error" satisfies DiagnosticSeverity,
+    code: "roundTrip.byteMismatch",
+    message: `round-trip changed ${differences.length} byte${
+      differences.length === 1 ? "" : "s"
+    }`,
+    ...(firstDifference ? { path: `bytes.${firstDifference.byteOffset}` } : {}),
+  };
+};
+
 const tracesAtOffset = (
   traces: readonly CodecTrace[],
   byteOffset: number,
@@ -367,13 +382,17 @@ export const inspectRawArtifactRoundTrip = (
             artifact.layoutId,
           ).bytes
         : [...encodeRawPayload(decoded.rawArtifact, profile)];
+    const differences = diffBytes(original, encoded, decoded.traces);
 
     return {
       ...base,
       waveformRoundTrip: Boolean(decoded.waveform && artifact.layoutId),
       encodedLength: encoded.length,
-      differences: diffBytes(original, encoded, decoded.traces),
-      diagnostics: decoded.diagnostics,
+      differences,
+      diagnostics:
+        differences.length > 0
+          ? [...decoded.diagnostics, roundTripDifferenceDiagnostic(differences)]
+          : decoded.diagnostics,
     };
   } catch (caught) {
     return {
