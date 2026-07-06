@@ -471,6 +471,27 @@ const diagnosticTone = (severity: string): string => {
   return "border-cyan-200 bg-cyan-50 text-cyan-800";
 };
 
+const waveformFromProject = (
+  project: CompileProjectDocument,
+  waveformSetId: string | undefined,
+): Record<string, unknown> | undefined => {
+  const sets = project.waveformSets;
+
+  if (!Array.isArray(sets)) {
+    return undefined;
+  }
+
+  const set =
+    sets.find(
+      (candidate) => isRecord(candidate) && candidate.id === waveformSetId,
+    ) ?? sets[0];
+
+  return isRecord(set) && isRecord(set.waveform) ? set.waveform : undefined;
+};
+
+const trackIdFromPath = (entry: CompileTimelineEntry, marker: string): string =>
+  entry.path.split(marker)[0]?.slice("tracks.".length) ?? "";
+
 const encodedPath =
   (
     waveformSetId: string | undefined,
@@ -478,22 +499,12 @@ const encodedPath =
     field: "frames" | "repeat",
   ) =>
   (project: CompileProjectDocument): Record<string, unknown> | undefined => {
-    const sets = project.waveformSets;
+    const waveform = waveformFromProject(project, waveformSetId);
 
-    if (!Array.isArray(sets)) {
+    if (!waveform) {
       return undefined;
     }
 
-    const fallbackSet =
-      sets.find(
-        (candidate) => isRecord(candidate) && candidate.id === waveformSetId,
-      ) ?? sets[0];
-
-    if (!isRecord(fallbackSet) || !isRecord(fallbackSet.waveform)) {
-      return undefined;
-    }
-
-    const waveform = fallbackSet.waveform;
     const storageModel = optionalString(waveform, "storageModel");
 
     if (storageModel === "ucPerTrackStateTable") {
@@ -503,7 +514,7 @@ const encodedPath =
         return undefined;
       }
 
-      const trackId = entry.path.split(".states.")[0]?.slice("tracks.".length);
+      const trackId = trackIdFromPath(entry, ".states.");
       const track = tracks.find(
         (candidate) => isRecord(candidate) && candidate.id === trackId,
       );
@@ -555,6 +566,88 @@ const encodedPath =
         isRecord(group.phases[entry.phaseIndex]) &&
         isRecord(group.phases[entry.phaseIndex].frames)
         ? group.phases[entry.phaseIndex].frames
+        : undefined;
+    }
+
+    return undefined;
+  };
+
+const levelPath =
+  (waveformSetId: string | undefined, entry: CompileTimelineEntry) =>
+  (project: CompileProjectDocument): Record<string, unknown> | undefined => {
+    const waveform = waveformFromProject(project, waveformSetId);
+
+    if (!waveform) {
+      return undefined;
+    }
+
+    const storageModel = optionalString(waveform, "storageModel");
+    const tracks = waveform.tracks;
+
+    if (!Array.isArray(tracks)) {
+      return undefined;
+    }
+
+    if (storageModel === "ucPerTrackStateTable") {
+      const trackId = trackIdFromPath(entry, ".states.");
+      const track = tracks.find(
+        (candidate) => isRecord(candidate) && candidate.id === trackId,
+      );
+
+      if (
+        !isRecord(track) ||
+        !Array.isArray(track.states) ||
+        entry.stateIndex === undefined
+      ) {
+        return undefined;
+      }
+
+      const state = track.states.find(
+        (candidate) =>
+          isRecord(candidate) && candidate.index === entry.stateIndex,
+      );
+
+      return isRecord(state) &&
+        Array.isArray(state.levelSelection) &&
+        isRecord(state.levelSelection[entry.phaseIndex])
+        ? state.levelSelection[entry.phaseIndex]
+        : undefined;
+    }
+
+    if (storageModel === "ssdSharedTiming") {
+      const trackId = trackIdFromPath(entry, ".sharedTiming.");
+      const track = tracks.find(
+        (candidate) => isRecord(candidate) && candidate.id === trackId,
+      );
+      const groups = waveform.sharedTiming;
+
+      if (
+        !isRecord(track) ||
+        !Array.isArray(track.phaseLevels) ||
+        !Array.isArray(groups) ||
+        entry.groupIndex === undefined
+      ) {
+        return undefined;
+      }
+
+      const groupPosition = groups.findIndex(
+        (candidate) =>
+          isRecord(candidate) && candidate.index === entry.groupIndex,
+      );
+      const group = groups[groupPosition];
+
+      if (
+        groupPosition < 0 ||
+        !isRecord(group) ||
+        !Array.isArray(group.phases)
+      ) {
+        return undefined;
+      }
+
+      const levelIndex = groupPosition * group.phases.length + entry.phaseIndex;
+
+      return isRecord(track.phaseLevels[levelIndex])
+        ? track.phaseLevels[levelIndex]
         : undefined;
     }
 
@@ -784,6 +877,40 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
       target.raw = nextRaw;
       if (typeof target.semantic === "number") {
         target.semantic = nextRaw;
+      }
+
+      setProjectSource(formatJson(project));
+      setExports([]);
+      setImports([]);
+      setDiagnostics([]);
+      setError(undefined);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "edit failed");
+    }
+  };
+
+  const updateTimelineLevel = (entry: CompileTimelineEntry, value: string) => {
+    const nextRaw = Number(value);
+
+    if (!Number.isInteger(nextRaw) || nextRaw < 0 || nextRaw > 3) {
+      setError("level raw code must be an integer from 0 to 3");
+      return;
+    }
+
+    try {
+      const project = JSON.parse(projectSource) as CompileProjectDocument;
+      const target = levelPath(selectedTimeline?.waveformSetId, entry)(project);
+
+      if (!target) {
+        throw new Error("cannot locate level in project JSON");
+      }
+
+      target.rawCode = nextRaw;
+      if (typeof target.displayName === "string") {
+        target.displayName = target.displayName.replace(
+          / code \d+$/,
+          ` code ${nextRaw}`,
+        );
       }
 
       setProjectSource(formatJson(project));
@@ -1403,7 +1530,23 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
                         {entry.phaseIndex}
                       </td>
                       <td className="px-3 py-2 text-zinc-700">
-                        {levelLabel(entry.level)}
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="number"
+                            min={0}
+                            max={3}
+                            defaultValue={entry.level.rawCode}
+                            aria-label={`${entry.path} level`}
+                            onBlur={(event) =>
+                              updateTimelineLevel(
+                                entry,
+                                event.currentTarget.value,
+                              )
+                            }
+                            className="h-7 w-14 rounded-md border border-zinc-300 bg-white px-2 font-mono text-xs text-zinc-900 outline-none transition focus:border-emerald-600 focus:ring-3 focus:ring-emerald-600/20"
+                          />
+                          <span>{levelLabel(entry.level)}</span>
+                        </div>
                       </td>
                       <td className="whitespace-nowrap px-3 py-2 text-zinc-700">
                         <input
