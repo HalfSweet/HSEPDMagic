@@ -40,6 +40,13 @@ interface CompileArtifactExport {
 
 type CompileProjectDocument = Record<string, unknown>;
 
+interface CompileDiagnostic {
+  readonly severity: string;
+  readonly code: string;
+  readonly message: string;
+  readonly path?: string;
+}
+
 interface CompileTrace {
   readonly path: string;
   readonly byteOffset: number;
@@ -413,6 +420,29 @@ const compileExportFromUnknown = (value: unknown): CompileArtifactExport => {
   };
 };
 
+const compileDiagnosticFromUnknown = (value: unknown): CompileDiagnostic => {
+  if (!isRecord(value)) {
+    throw new Error("compile diagnostic must be an object");
+  }
+
+  const severity = optionalString(value, "severity");
+  const code = optionalString(value, "code");
+  const message = optionalString(value, "message");
+
+  if (!severity || !code || !message) {
+    throw new Error("compile diagnostic is missing required fields");
+  }
+
+  return {
+    severity,
+    code,
+    message,
+    ...(optionalString(value, "path") !== undefined
+      ? { path: optionalString(value, "path") }
+      : {}),
+  };
+};
+
 const commandLabel = (commandByte: number | undefined): string =>
   commandByte === undefined
     ? "-"
@@ -435,6 +465,17 @@ const encodedLabel = (value: CompileEncodedNumber): string =>
 const levelLabel = (level: CompileLevelRef): string =>
   `${level.displayName} (${level.rawCode})`;
 
+const diagnosticTone = (severity: string): string => {
+  if (severity === "error") {
+    return "border-rose-200 bg-rose-50 text-rose-800";
+  }
+  if (severity === "warning") {
+    return "border-amber-200 bg-amber-50 text-amber-800";
+  }
+
+  return "border-cyan-200 bg-cyan-50 text-cyan-800";
+};
+
 export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
   const payloadFileInputRef = useRef<HTMLInputElement>(null);
   const projectFileInputRef = useRef<HTMLInputElement>(null);
@@ -447,6 +488,9 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
   );
   const [exports, setExports] = useState<readonly CompileArtifactExport[]>([]);
   const [imports, setImports] = useState<readonly CompileImportReport[]>([]);
+  const [diagnostics, setDiagnostics] = useState<readonly CompileDiagnostic[]>(
+    [],
+  );
   const [projectSource, setProjectSource] = useState("");
   const [timelines, setTimelines] = useState<readonly CompileTimelineReport[]>(
     [],
@@ -476,6 +520,7 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
   const visibleTraces = selectedImport?.traces.slice(0, 64) ?? [];
   const visibleDifferences =
     selectedImport?.roundTrip.differences.slice(0, 32) ?? [];
+  const visibleDiagnostics = diagnostics.slice(0, 12);
   const visibleTimelineEntries =
     selectedTimeline?.tracks
       .flatMap((track) =>
@@ -494,6 +539,7 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
     setPayloadSource(samplePayload(profile, layout));
     setExports([]);
     setImports([]);
+    setDiagnostics([]);
     setProjectSource("");
     setTimelines([]);
     setSelectorViews([]);
@@ -525,6 +571,7 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
     setError(undefined);
     setExports([]);
     setImports([]);
+    setDiagnostics([]);
     setTimelines([]);
     setSelectorViews([]);
 
@@ -539,6 +586,13 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
       if (!isRecord(json)) {
         throw new Error("compile response must be an object");
       }
+      const nextDiagnostics = json.diagnostics;
+      if (nextDiagnostics !== undefined && !Array.isArray(nextDiagnostics)) {
+        throw new Error("compile response diagnostics must be an array");
+      }
+
+      setDiagnostics(nextDiagnostics?.map(compileDiagnosticFromUnknown) ?? []);
+
       if (!response.ok) {
         throw new Error(optionalString(json, "error") ?? "compile failed");
       }
@@ -726,6 +780,7 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
                     setPayloadSource(content);
                     setExports([]);
                     setImports([]);
+                    setDiagnostics([]);
                     setProjectSource("");
                     setTimelines([]);
                     setSelectorViews([]);
@@ -750,6 +805,7 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
                 setPayloadSource(event.target.value);
                 setExports([]);
                 setImports([]);
+                setDiagnostics([]);
                 setProjectSource("");
                 setTimelines([]);
                 setSelectorViews([]);
@@ -777,6 +833,7 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
                       setProjectSource(content);
                       setExports([]);
                       setImports([]);
+                      setDiagnostics([]);
                       setTimelines([]);
                       setSelectorViews([]);
                       setError(undefined);
@@ -828,6 +885,7 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
                 setProjectSource(event.target.value);
                 setExports([]);
                 setImports([]);
+                setDiagnostics([]);
                 setTimelines([]);
                 setSelectorViews([]);
                 setError(undefined);
@@ -893,6 +951,37 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
               idle
             </div>
           )}
+
+          {visibleDiagnostics.length > 0 ? (
+            <div className="overflow-hidden rounded-md border border-zinc-200 bg-white">
+              <div className="flex items-center justify-between gap-3 border-b border-zinc-200 bg-zinc-50 px-3 py-2">
+                <div className="flex items-center gap-2 text-sm font-semibold text-zinc-800">
+                  <AlertTriangle className="size-4 text-amber-700" />
+                  Diagnostics
+                </div>
+                <span className="font-mono text-xs text-zinc-500">
+                  {diagnostics.length}
+                </span>
+              </div>
+              <div className="grid gap-2 p-3">
+                {visibleDiagnostics.map((diagnostic, index) => (
+                  <div
+                    key={`${diagnostic.code}-${diagnostic.path ?? index}`}
+                    className={`rounded-md border p-2 text-xs ${diagnosticTone(
+                      diagnostic.severity,
+                    )}`}
+                  >
+                    <div className="flex flex-wrap items-center gap-2 font-mono">
+                      <span>{diagnostic.severity}</span>
+                      <span>{diagnostic.code}</span>
+                      {diagnostic.path ? <span>{diagnostic.path}</span> : null}
+                    </div>
+                    <div className="mt-1 text-sm">{diagnostic.message}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
 
           <div className="grid gap-1.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
