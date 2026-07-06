@@ -36,6 +36,8 @@ interface CompileArtifactExport {
   readonly cArray: string;
 }
 
+type CompileProjectDocument = Record<string, unknown>;
+
 interface CompileTrace {
   readonly path: string;
   readonly byteOffset: number;
@@ -208,6 +210,9 @@ const samplePayload = (
   profile: CompileProfileOption,
   layout: CompileLayoutOption | undefined,
 ): string => cArrayFromBytes("input_lut", sampleBytes(profile.id, layout), 12);
+
+const formatJson = (value: unknown): string =>
+  `${JSON.stringify(value, null, 2)}\n`;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -400,6 +405,7 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
   );
   const [exports, setExports] = useState<readonly CompileArtifactExport[]>([]);
   const [imports, setImports] = useState<readonly CompileImportReport[]>([]);
+  const [projectSource, setProjectSource] = useState("");
   const [timelines, setTimelines] = useState<readonly CompileTimelineReport[]>(
     [],
   );
@@ -444,6 +450,7 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
     setPayloadSource(samplePayload(profile, layout));
     setExports([]);
     setImports([]);
+    setProjectSource("");
     setTimelines([]);
     setSelectorViews([]);
     setError(undefined);
@@ -469,7 +476,7 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
     resetSample(selectedProfile, nextLayout);
   };
 
-  const compile = async () => {
+  const compileRequest = async (body: CompileProjectDocument) => {
     setIsCompiling(true);
     setError(undefined);
     setExports([]);
@@ -481,26 +488,7 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
       const response = await fetch("/api/compile", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          profileId: selectedProfile.id,
-          payloads: [
-            {
-              id: `${selectedProfile.id}-${selectedLayout.id}`,
-              cArray: payloadSource,
-              payloadKind: "registerPayload",
-              layoutId: selectedLayout.id,
-              waveformSetId: `${selectedProfile.id}-workspace`,
-              ...(selectedProfile.selectorContextId
-                ? { selectorContextId: selectedProfile.selectorContextId }
-                : {}),
-            },
-          ],
-          options: {
-            layoutIds: [selectedLayout.id],
-            cIdentifierPrefix: "workspace-",
-            cColumns: 12,
-          },
-        }),
+        body: JSON.stringify(body),
       });
       const json: unknown = await response.json();
 
@@ -531,6 +519,7 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
         throw new Error("compile response is missing selector views");
       }
 
+      setProjectSource(formatJson(json.project));
       setExports(nextExports.map(compileExportFromUnknown));
       setImports(nextImports.map(compileImportFromUnknown));
       setTimelines(nextTimelines as readonly CompileTimelineReport[]);
@@ -539,6 +528,49 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
       setError(caught instanceof Error ? caught.message : "compile failed");
     } finally {
       setIsCompiling(false);
+    }
+  };
+
+  const compile = async () => {
+    setProjectSource("");
+
+    await compileRequest({
+      profileId: selectedProfile.id,
+      payloads: [
+        {
+          id: `${selectedProfile.id}-${selectedLayout.id}`,
+          cArray: payloadSource,
+          payloadKind: "registerPayload",
+          layoutId: selectedLayout.id,
+          waveformSetId: `${selectedProfile.id}-workspace`,
+          ...(selectedProfile.selectorContextId
+            ? { selectorContextId: selectedProfile.selectorContextId }
+            : {}),
+        },
+      ],
+      options: {
+        layoutIds: [selectedLayout.id],
+        cIdentifierPrefix: "workspace-",
+        cColumns: 12,
+      },
+    });
+  };
+
+  const compileProject = async () => {
+    try {
+      const project = JSON.parse(projectSource) as CompileProjectDocument;
+
+      await compileRequest({
+        profileId: selectedProfile.id,
+        project,
+        options: {
+          layoutIds: [selectedLayout.id],
+          cIdentifierPrefix: "workspace-",
+          cColumns: 12,
+        },
+      });
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "compile failed");
     }
   };
 
@@ -620,6 +652,7 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
                 setPayloadSource(event.target.value);
                 setExports([]);
                 setImports([]);
+                setProjectSource("");
                 setTimelines([]);
                 setSelectorViews([]);
                 setError(undefined);
@@ -628,6 +661,40 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
               className="min-h-80 resize-y rounded-md border border-zinc-300 bg-zinc-950 p-3 font-mono text-xs leading-5 text-zinc-50 outline-none transition focus:border-cyan-600 focus:ring-3 focus:ring-cyan-600/20"
             />
           </label>
+
+          <div className="grid gap-2 rounded-md border border-zinc-200 bg-zinc-50 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-semibold text-zinc-800">
+                <FileCode2 className="size-4 text-emerald-700" />
+                Waveform Editor
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  void compileProject();
+                }}
+                disabled={isCompiling || projectSource.length === 0}
+              >
+                <Play className="size-3.5" />
+                Compile IR
+              </Button>
+            </div>
+            <textarea
+              value={projectSource}
+              onChange={(event) => {
+                setProjectSource(event.target.value);
+                setExports([]);
+                setImports([]);
+                setTimelines([]);
+                setSelectorViews([]);
+                setError(undefined);
+              }}
+              spellCheck={false}
+              className="min-h-80 resize-y rounded-md border border-zinc-300 bg-white p-3 font-mono text-xs leading-5 text-zinc-900 outline-none transition focus:border-emerald-600 focus:ring-3 focus:ring-emerald-600/20"
+            />
+          </div>
         </div>
 
         <div className="grid gap-3">
