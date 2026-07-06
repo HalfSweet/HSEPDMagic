@@ -42,6 +42,12 @@ interface CompileArtifactExport {
 
 type CompileProjectDocument = Record<string, unknown>;
 
+interface LoadedPayloadFile {
+  readonly content: string;
+  readonly profileId?: string;
+  readonly layoutId?: string;
+}
+
 interface CompileDiagnostic {
   readonly severity: string;
   readonly code: string;
@@ -953,17 +959,57 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
     }
 
     const lowerName = file.name.toLowerCase();
-    const source =
-      lowerName.endsWith(".bin") || file.type === "application/octet-stream"
-        ? file
-            .arrayBuffer()
-            .then((buffer) =>
-              cArrayFromBytes("input_lut", [...new Uint8Array(buffer)], 12),
-            )
-        : file.text();
+    const source: Promise<LoadedPayloadFile> | null =
+      lowerName.endsWith(".json") || file.type === "application/json"
+        ? file.text().then((text) => {
+            const artifact: unknown = JSON.parse(text);
 
-    void source
-      .then((content) => {
+            if (
+              !isRecord(artifact) ||
+              !Array.isArray(artifact.bytes) ||
+              artifact.bytes.some((byte) => typeof byte !== "number")
+            ) {
+              throw new Error("artifact JSON must include bytes");
+            }
+
+            return {
+              content: cArrayFromBytes("input_lut", artifact.bytes, 12),
+              profileId: optionalString(artifact, "profileId"),
+              layoutId: optionalString(artifact, "layoutId"),
+            };
+          })
+        : null;
+    const payload: Promise<LoadedPayloadFile> =
+      source ??
+      (lowerName.endsWith(".bin") || file.type === "application/octet-stream"
+        ? file.arrayBuffer().then((buffer) => ({
+            content: cArrayFromBytes(
+              "input_lut",
+              [...new Uint8Array(buffer)],
+              12,
+            ),
+          }))
+        : file.text().then((content) => ({ content })));
+
+    void payload
+      .then(({ content, layoutId: nextLayoutId, profileId: nextProfileId }) => {
+        const nextProfile = nextProfileId
+          ? profiles.find((profile) => profile.id === nextProfileId)
+          : undefined;
+        const nextLayout = nextProfile?.layouts.find(
+          (layout) => layout.id === nextLayoutId,
+        );
+
+        if (nextProfile) {
+          setProfileId(nextProfile.id);
+          setLayoutId(nextLayout?.id ?? nextProfile.layouts[0]?.id ?? "");
+        } else if (
+          nextLayoutId &&
+          selectedProfile.layouts.some((layout) => layout.id === nextLayoutId)
+        ) {
+          setLayoutId(nextLayoutId);
+        }
+
         setPayloadSource(content);
         setExports([]);
         setImports([]);
@@ -1079,7 +1125,7 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
               <input
                 ref={payloadFileInputRef}
                 type="file"
-                accept=".bin,.c,.h,.txt,application/octet-stream,text/plain,text/x-c"
+                accept=".bin,.c,.h,.json,.txt,application/json,application/octet-stream,text/plain,text/x-c"
                 className="hidden"
                 onChange={(event) => loadPayloadFile(event.currentTarget)}
               />
