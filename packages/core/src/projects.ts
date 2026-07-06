@@ -5,12 +5,23 @@ import {
   formatCArray,
 } from "./codecs.js";
 import {
+  inspectRawArtifactRoundTrip,
+  renderSelectorContextView,
+  renderWaveformTimeline,
+} from "./renderers.js";
+import {
   assertNoErrors,
   findPayloadLayout,
   validateProjectWithProfile,
   ValidationError,
 } from "./validators.js";
 import type {
+  ByteDifference,
+  SelectorContextView,
+  WaveformTimeline,
+} from "./renderers.js";
+import type {
+  CodecTrace,
   ControllerProfile,
   EpdLutProject,
   PayloadKind,
@@ -66,6 +77,29 @@ export interface CompileProjectArtifactsResult {
 export interface CompileProjectExportsResult {
   readonly exports: readonly RawArtifactExport[];
   readonly diagnostics: readonly ValidationDiagnostic[];
+}
+
+export interface ProjectImportInspection {
+  readonly id: string;
+  readonly layoutId?: string;
+  readonly diagnostics: readonly ValidationDiagnostic[];
+  readonly traces: readonly CodecTrace[];
+  readonly roundTrip: {
+    readonly waveformRoundTrip: boolean;
+    readonly originalLength: number;
+    readonly encodedLength: number;
+    readonly differences: readonly ByteDifference[];
+  };
+}
+
+export interface ProjectTimelineReport extends WaveformTimeline {
+  readonly waveformSetId: string;
+}
+
+export interface CompileProjectInspectionResult extends CompileProjectExportsResult {
+  readonly imports: readonly ProjectImportInspection[];
+  readonly timelines: readonly ProjectTimelineReport[];
+  readonly selectorViews: readonly SelectorContextView[];
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -363,6 +397,63 @@ export const compileProjectExportsResult = (
       diagnostics: [...result.diagnostics, ...caughtDiagnostics(caught)],
     };
   }
+};
+
+const inspectProjectImports = (
+  project: EpdLutProject,
+  profile: ControllerProfile,
+): readonly ProjectImportInspection[] =>
+  project.rawArtifacts.map((artifact) => {
+    const inspection = inspectRawArtifactRoundTrip(artifact, profile);
+
+    return {
+      id: artifact.id,
+      ...(artifact.layoutId ? { layoutId: artifact.layoutId } : {}),
+      diagnostics: inspection.diagnostics,
+      traces: inspection.traces,
+      roundTrip: {
+        waveformRoundTrip: inspection.waveformRoundTrip,
+        originalLength: inspection.originalLength,
+        encodedLength: inspection.encodedLength,
+        differences: inspection.differences,
+      },
+    };
+  });
+
+const renderProjectTimelines = (
+  project: EpdLutProject,
+): readonly ProjectTimelineReport[] =>
+  project.waveformSets.map((set) => ({
+    waveformSetId: set.id,
+    ...renderWaveformTimeline(set.waveform),
+  }));
+
+const renderProjectSelectorViews = (
+  project: EpdLutProject,
+  profile: ControllerProfile,
+): readonly SelectorContextView[] =>
+  [...(profile.selectorContexts ?? []), ...project.selectorContexts].map(
+    renderSelectorContextView,
+  );
+
+export const compileProjectInspectionResult = (
+  project: EpdLutProject,
+  profile: ControllerProfile,
+  options: CompileProjectExportOptions = {},
+): CompileProjectInspectionResult => {
+  const imports = inspectProjectImports(project, profile);
+  const compileResult = compileProjectExportsResult(project, profile, options);
+
+  return {
+    imports,
+    timelines: renderProjectTimelines(project),
+    selectorViews: renderProjectSelectorViews(project, profile),
+    exports: compileResult.exports,
+    diagnostics: [
+      ...imports.flatMap((entry) => entry.diagnostics),
+      ...compileResult.diagnostics,
+    ],
+  };
 };
 
 export const formatProjectJson = (

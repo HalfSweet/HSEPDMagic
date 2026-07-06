@@ -18,6 +18,7 @@ import {
   compileProjectArtifactsResult,
   compileProjectExports,
   compileProjectExportsResult,
+  compileProjectInspectionResult,
   exportRawArtifact,
   formatProjectJson,
   parseProjectJson,
@@ -1780,13 +1781,32 @@ test("core public API contract covers codecs, validators, and project workflow",
     uc8179Profile,
     { cIdentifierPrefix: "demo-", cColumns: 6 },
   );
+  const uc8179InspectionResult = compileProjectInspectionResult(
+    uc8179Project,
+    uc8179Profile,
+    { cIdentifierPrefix: "demo-", cColumns: 6 },
+  );
   const uc8179KwExport = uc8179CompiledExports.find(
     (artifact) => artifact.layoutId === "uc8179.lutkw",
   );
   assertNoErrors(uc8179CompiledExportResult.diagnostics);
+  assertNoErrors(uc8179InspectionResult.diagnostics);
   assert(
     uc8179CompiledExportResult.exports.length === 2,
     "project export result compiler emits exports",
+  );
+  assert(
+    uc8179InspectionResult.exports.length === 2 &&
+      uc8179InspectionResult.imports.length === 2 &&
+      uc8179InspectionResult.timelines.length === 1 &&
+      uc8179InspectionResult.selectorViews.length === 1,
+    "project inspection compiler emits exports and renderer views",
+  );
+  assert(
+    uc8179InspectionResult.imports.every(
+      (entry) => entry.roundTrip.differences.length === 0,
+    ),
+    "project inspection compiler reports clean import round-trips",
   );
   assert(
     compileProjectExportsResult(
