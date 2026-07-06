@@ -31,7 +31,9 @@ export interface CompileProfileOption {
 
 interface CompileArtifactExport {
   readonly id: string;
+  readonly profileId: string;
   readonly layoutId?: string;
+  readonly payloadKind: string;
   readonly commandByte?: number;
   readonly bytes: readonly number[];
   readonly cIdentifier: string;
@@ -261,6 +263,18 @@ const downloadBytes = (filename: string, bytes: readonly number[]) => {
   );
 };
 
+const artifactJson = (artifact: CompileArtifactExport): string =>
+  formatJson({
+    id: artifact.id,
+    profileId: artifact.profileId,
+    ...(artifact.layoutId ? { layoutId: artifact.layoutId } : {}),
+    payloadKind: artifact.payloadKind,
+    ...(artifact.commandByte !== undefined
+      ? { commandByte: artifact.commandByte }
+      : {}),
+    bytes: artifact.bytes,
+  });
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -392,12 +406,16 @@ const compileExportFromUnknown = (value: unknown): CompileArtifactExport => {
   }
 
   const id = optionalString(value, "id");
+  const profileId = optionalString(value, "profileId");
+  const payloadKind = optionalString(value, "payloadKind");
   const bytes = value.bytes;
   const cIdentifier = optionalString(value, "cIdentifier");
   const cArray = optionalString(value, "cArray");
 
   if (
     !id ||
+    !profileId ||
+    !payloadKind ||
     !cIdentifier ||
     !cArray ||
     !Array.isArray(bytes) ||
@@ -408,9 +426,11 @@ const compileExportFromUnknown = (value: unknown): CompileArtifactExport => {
 
   return {
     id,
+    profileId,
     ...(optionalString(value, "layoutId") !== undefined
       ? { layoutId: optionalString(value, "layoutId") }
       : {}),
+    payloadKind,
     ...(optionalNumber(value, "commandByte") !== undefined
       ? { commandByte: optionalNumber(value, "commandByte") }
       : {}),
@@ -1281,6 +1301,24 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
                 >
                   <Download className="size-3.5" />
                   Raw
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    selectedExport
+                      ? downloadText(
+                          `${outputBaseName}.lut.json`,
+                          artifactJson(selectedExport),
+                          "application/json",
+                        )
+                      : undefined
+                  }
+                  disabled={!selectedExport}
+                >
+                  <Download className="size-3.5" />
+                  JSON
                 </Button>
                 <Button
                   type="button"
