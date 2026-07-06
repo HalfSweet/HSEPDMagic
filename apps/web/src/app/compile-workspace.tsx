@@ -42,10 +42,95 @@ interface CompileTrace {
   readonly bitRange?: readonly [number, number];
 }
 
+interface CompileByteDifference {
+  readonly byteOffset: number;
+  readonly before?: number;
+  readonly after?: number;
+  readonly traces: readonly CompileTrace[];
+}
+
+interface CompileRoundTrip {
+  readonly waveformRoundTrip: boolean;
+  readonly originalLength: number;
+  readonly encodedLength: number;
+  readonly differences: readonly CompileByteDifference[];
+}
+
 interface CompileImportReport {
   readonly id: string;
   readonly layoutId?: string;
   readonly traces: readonly CompileTrace[];
+  readonly roundTrip: CompileRoundTrip;
+}
+
+interface CompileLevelRef {
+  readonly rawCode: number;
+  readonly displayName: string;
+  readonly kind: string;
+}
+
+interface CompileEncodedNumber {
+  readonly raw: number;
+  readonly semantic?: number;
+  readonly special: string;
+}
+
+interface CompileTimelineEntry {
+  readonly path: string;
+  readonly phaseIndex: number;
+  readonly stateIndex?: number;
+  readonly groupIndex?: number;
+  readonly level: CompileLevelRef;
+  readonly frames: CompileEncodedNumber;
+  readonly repeat: CompileEncodedNumber;
+}
+
+interface CompileTimelineTrack {
+  readonly id: string;
+  readonly rawName: string;
+  readonly role: string;
+  readonly entries: readonly CompileTimelineEntry[];
+}
+
+interface CompileTimelineReport {
+  readonly waveformSetId: string;
+  readonly waveformId: string;
+  readonly storageModel: string;
+  readonly tracks: readonly CompileTimelineTrack[];
+}
+
+interface CompileSelectorClass {
+  readonly classId: string;
+  readonly displayLabel: string;
+  readonly semanticTag?: string;
+  readonly effectiveBits: readonly number[];
+  readonly inputValues: Readonly<Record<string, number>>;
+  readonly trackId?: string;
+  readonly rawTrackName?: string;
+  readonly aliasOf?: string;
+}
+
+interface CompileSelectorCell {
+  readonly rowValue: number;
+  readonly columnValue: number;
+  readonly classId: string;
+  readonly displayLabel: string;
+  readonly trackId?: string;
+  readonly rawTrackName?: string;
+}
+
+interface CompileSelectorMatrix {
+  readonly rowInputId: string;
+  readonly columnInputId: string;
+  readonly rows: readonly (readonly CompileSelectorCell[])[];
+}
+
+interface CompileSelectorView {
+  readonly id: string;
+  readonly kind: string;
+  readonly bitOrder: readonly string[];
+  readonly classes: readonly CompileSelectorClass[];
+  readonly transitionMatrix?: CompileSelectorMatrix;
 }
 
 interface CompileWorkspaceProps {
@@ -153,6 +238,19 @@ const optionalNumber = (
   return typeof value === "number" ? value : undefined;
 };
 
+const optionalBoolean = (
+  record: Record<string, unknown>,
+  key: string,
+): boolean | undefined => {
+  const value = record[key];
+
+  if (value === undefined) {
+    return undefined;
+  }
+
+  return typeof value === "boolean" ? value : undefined;
+};
+
 const bitRangeFromUnknown = (
   value: unknown,
 ): readonly [number, number] | undefined => {
@@ -187,6 +285,33 @@ const compileTraceFromUnknown = (value: unknown): CompileTrace => {
   };
 };
 
+const compileRoundTripFromUnknown = (value: unknown): CompileRoundTrip => {
+  if (!isRecord(value)) {
+    throw new Error("round-trip report must be an object");
+  }
+
+  const waveformRoundTrip = optionalBoolean(value, "waveformRoundTrip");
+  const originalLength = optionalNumber(value, "originalLength");
+  const encodedLength = optionalNumber(value, "encodedLength");
+  const differences = value.differences;
+
+  if (
+    waveformRoundTrip === undefined ||
+    originalLength === undefined ||
+    encodedLength === undefined ||
+    !Array.isArray(differences)
+  ) {
+    throw new Error("round-trip report is missing required fields");
+  }
+
+  return {
+    waveformRoundTrip,
+    originalLength,
+    encodedLength,
+    differences: differences as readonly CompileByteDifference[],
+  };
+};
+
 const compileImportFromUnknown = (value: unknown): CompileImportReport => {
   if (!isRecord(value)) {
     throw new Error("compile import must be an object");
@@ -205,6 +330,7 @@ const compileImportFromUnknown = (value: unknown): CompileImportReport => {
       ? { layoutId: optionalString(value, "layoutId") }
       : {}),
     traces: traces.map(compileTraceFromUnknown),
+    roundTrip: compileRoundTripFromUnknown(value.roundTrip),
   };
 };
 
@@ -253,6 +379,17 @@ const byteOffsetLabel = (byteOffset: number): string =>
 const bitRangeLabel = (bitRange: readonly [number, number] | undefined) =>
   bitRange ? `${bitRange[0]}..${bitRange[1]}` : "-";
 
+const byteValueLabel = (byte: number | undefined): string =>
+  byte === undefined ? "-" : byteLiteral(byte);
+
+const encodedLabel = (value: CompileEncodedNumber): string =>
+  value.special === "none"
+    ? String(value.raw)
+    : `${value.raw}/${value.special}`;
+
+const levelLabel = (level: CompileLevelRef): string =>
+  `${level.displayName} (${level.rawCode})`;
+
 export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
   const firstProfile = profiles[0];
   const firstLayout = firstProfile?.layouts[0];
@@ -263,6 +400,12 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
   );
   const [exports, setExports] = useState<readonly CompileArtifactExport[]>([]);
   const [imports, setImports] = useState<readonly CompileImportReport[]>([]);
+  const [timelines, setTimelines] = useState<readonly CompileTimelineReport[]>(
+    [],
+  );
+  const [selectorViews, setSelectorViews] = useState<
+    readonly CompileSelectorView[]
+  >([]);
   const [error, setError] = useState<string | undefined>();
   const [isCompiling, setIsCompiling] = useState(false);
 
@@ -278,7 +421,20 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
   );
   const selectedExport = exports[0];
   const selectedImport = imports[0];
+  const selectedTimeline = timelines[0];
+  const selectedSelectorView = selectorViews[0];
   const visibleTraces = selectedImport?.traces.slice(0, 64) ?? [];
+  const visibleDifferences =
+    selectedImport?.roundTrip.differences.slice(0, 32) ?? [];
+  const visibleTimelineEntries =
+    selectedTimeline?.tracks
+      .flatMap((track) =>
+        track.entries.map((entry) => ({
+          track,
+          entry,
+        })),
+      )
+      .slice(0, 96) ?? [];
 
   if (!selectedProfile || !selectedLayout) {
     return null;
@@ -288,6 +444,8 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
     setPayloadSource(samplePayload(profile, layout));
     setExports([]);
     setImports([]);
+    setTimelines([]);
+    setSelectorViews([]);
     setError(undefined);
   };
 
@@ -316,6 +474,8 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
     setError(undefined);
     setExports([]);
     setImports([]);
+    setTimelines([]);
+    setSelectorViews([]);
 
     try {
       const response = await fetch("/api/compile", {
@@ -361,8 +521,20 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
         throw new Error("compile response is missing imports");
       }
 
+      const nextTimelines = json.timelines;
+      if (!Array.isArray(nextTimelines)) {
+        throw new Error("compile response is missing timelines");
+      }
+
+      const nextSelectorViews = json.selectorViews;
+      if (!Array.isArray(nextSelectorViews)) {
+        throw new Error("compile response is missing selector views");
+      }
+
       setExports(nextExports.map(compileExportFromUnknown));
       setImports(nextImports.map(compileImportFromUnknown));
+      setTimelines(nextTimelines as readonly CompileTimelineReport[]);
+      setSelectorViews(nextSelectorViews as readonly CompileSelectorView[]);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "compile failed");
     } finally {
@@ -448,6 +620,8 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
                 setPayloadSource(event.target.value);
                 setExports([]);
                 setImports([]);
+                setTimelines([]);
+                setSelectorViews([]);
                 setError(undefined);
               }}
               spellCheck={false}
@@ -474,6 +648,27 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
             />
             <OutputMetric label="Layout" value={selectedLayout.id} />
           </div>
+
+          {selectedImport ? (
+            <div className="grid grid-cols-3 divide-x divide-zinc-200 overflow-hidden rounded-md border border-zinc-200">
+              <OutputMetric
+                label="Round-trip"
+                value={
+                  selectedImport.roundTrip.differences.length === 0
+                    ? "clean"
+                    : `${selectedImport.roundTrip.differences.length} diff`
+                }
+              />
+              <OutputMetric
+                label="Decoded"
+                value={String(selectedImport.roundTrip.originalLength)}
+              />
+              <OutputMetric
+                label="Encoded"
+                value={String(selectedImport.roundTrip.encodedLength)}
+              />
+            </div>
+          ) : null}
 
           {error ? (
             <div className="flex min-h-16 items-start gap-2 rounded-md border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">
@@ -545,6 +740,199 @@ export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
                 </div>
               )}
             </div>
+          </div>
+
+          <div className="overflow-hidden rounded-md border border-zinc-200 bg-white">
+            <div className="flex items-center justify-between gap-3 border-b border-zinc-200 bg-zinc-50 px-3 py-2">
+              <div className="flex items-center gap-2 text-sm font-semibold text-zinc-800">
+                <Table2 className="size-4 text-rose-700" />
+                Round-trip Diff
+              </div>
+              <span className="font-mono text-xs text-zinc-500">
+                {selectedImport
+                  ? `${selectedImport.roundTrip.differences.length} diffs`
+                  : "idle"}
+              </span>
+            </div>
+            <div className="max-h-52 overflow-auto">
+              {visibleDifferences.length > 0 ? (
+                <table className="w-full text-left text-xs">
+                  <thead className="sticky top-0 bg-white text-zinc-500">
+                    <tr>
+                      <th className="px-3 py-2 font-medium">Byte</th>
+                      <th className="px-3 py-2 font-medium">Before</th>
+                      <th className="px-3 py-2 font-medium">After</th>
+                      <th className="px-3 py-2 font-medium">Trace</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-100 font-mono">
+                    {visibleDifferences.map((difference) => (
+                      <tr key={difference.byteOffset}>
+                        <td className="whitespace-nowrap px-3 py-2 text-zinc-950">
+                          {byteOffsetLabel(difference.byteOffset)}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2 text-zinc-600">
+                          {byteValueLabel(difference.before)}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2 text-zinc-600">
+                          {byteValueLabel(difference.after)}
+                        </td>
+                        <td className="px-3 py-2 text-zinc-700">
+                          {difference.traces[0]?.path ?? "-"}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <div className="p-3 font-mono text-xs text-zinc-500">
+                  {selectedImport ? "clean" : "idle"}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
+        <div className="overflow-hidden rounded-md border border-zinc-200 bg-white">
+          <div className="flex items-center justify-between gap-3 border-b border-zinc-200 bg-zinc-50 px-3 py-2">
+            <div className="flex items-center gap-2 text-sm font-semibold text-zinc-800">
+              <Table2 className="size-4 text-cyan-700" />
+              Selector Context
+            </div>
+            <span className="font-mono text-xs text-zinc-500">
+              {selectedSelectorView
+                ? `${selectedSelectorView.classes.length} classes`
+                : "idle"}
+            </span>
+          </div>
+          <div className="max-h-80 overflow-auto">
+            {selectedSelectorView ? (
+              <div className="grid gap-3 p-3">
+                {selectedSelectorView.transitionMatrix ? (
+                  <table className="w-full text-left text-xs">
+                    <thead className="text-zinc-500">
+                      <tr>
+                        <th className="px-2 py-1 font-medium">
+                          {selectedSelectorView.transitionMatrix.rowInputId} /
+                          {selectedSelectorView.transitionMatrix.columnInputId}
+                        </th>
+                        <th className="px-2 py-1 font-medium">0</th>
+                        <th className="px-2 py-1 font-medium">1</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-100 font-mono">
+                      {selectedSelectorView.transitionMatrix.rows.map(
+                        (row, rowIndex) => (
+                          <tr key={rowIndex}>
+                            <td className="px-2 py-1 text-zinc-500">
+                              {rowIndex}
+                            </td>
+                            {[0, 1].map((columnIndex) => {
+                              const cell = row[columnIndex];
+
+                              return (
+                                <td
+                                  key={columnIndex}
+                                  className="px-2 py-1 text-zinc-800"
+                                >
+                                  {cell?.rawTrackName ?? cell?.trackId ?? "-"}
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        ),
+                      )}
+                    </tbody>
+                  </table>
+                ) : null}
+
+                <table className="w-full text-left text-xs">
+                  <thead className="sticky top-0 bg-white text-zinc-500">
+                    <tr>
+                      <th className="px-2 py-1 font-medium">Class</th>
+                      <th className="px-2 py-1 font-medium">Bits</th>
+                      <th className="px-2 py-1 font-medium">Track</th>
+                      <th className="px-2 py-1 font-medium">Alias</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-100 font-mono">
+                    {selectedSelectorView.classes.map((entry) => (
+                      <tr key={entry.classId}>
+                        <td className="px-2 py-1 text-zinc-950">
+                          {entry.displayLabel}
+                        </td>
+                        <td className="whitespace-nowrap px-2 py-1 text-zinc-600">
+                          {entry.effectiveBits.join("")}
+                        </td>
+                        <td className="px-2 py-1 text-zinc-700">
+                          {entry.rawTrackName ?? entry.trackId ?? "-"}
+                        </td>
+                        <td className="px-2 py-1 text-zinc-500">
+                          {entry.aliasOf ?? "-"}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="p-3 font-mono text-xs text-zinc-500">idle</div>
+            )}
+          </div>
+        </div>
+
+        <div className="overflow-hidden rounded-md border border-zinc-200 bg-white">
+          <div className="flex items-center justify-between gap-3 border-b border-zinc-200 bg-zinc-50 px-3 py-2">
+            <div className="flex items-center gap-2 text-sm font-semibold text-zinc-800">
+              <Table2 className="size-4 text-emerald-700" />
+              Timeline Viewer
+            </div>
+            <span className="font-mono text-xs text-zinc-500">
+              {selectedTimeline
+                ? `${visibleTimelineEntries.length} entries`
+                : "idle"}
+            </span>
+          </div>
+          <div className="max-h-80 overflow-auto">
+            {visibleTimelineEntries.length > 0 ? (
+              <table className="w-full text-left text-xs">
+                <thead className="sticky top-0 bg-white text-zinc-500">
+                  <tr>
+                    <th className="px-3 py-2 font-medium">Track</th>
+                    <th className="px-3 py-2 font-medium">Phase</th>
+                    <th className="px-3 py-2 font-medium">Level</th>
+                    <th className="px-3 py-2 font-medium">Frames</th>
+                    <th className="px-3 py-2 font-medium">Repeat</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-100 font-mono">
+                  {visibleTimelineEntries.map(({ track, entry }, index) => (
+                    <tr key={`${track.id}-${entry.path}-${index}`}>
+                      <td className="whitespace-nowrap px-3 py-2 text-zinc-950">
+                        {track.rawName}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2 text-zinc-600">
+                        {entry.groupIndex ?? entry.stateIndex ?? "-"}.
+                        {entry.phaseIndex}
+                      </td>
+                      <td className="px-3 py-2 text-zinc-700">
+                        {levelLabel(entry.level)}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2 text-zinc-700">
+                        {encodedLabel(entry.frames)}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2 text-zinc-700">
+                        {encodedLabel(entry.repeat)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <div className="p-3 font-mono text-xs text-zinc-500">idle</div>
+            )}
           </div>
         </div>
       </div>
