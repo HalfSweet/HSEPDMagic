@@ -1,54 +1,52 @@
 import {
   assertNoErrors,
+  findControllerMode,
   findPayloadLayout,
+  findPayloadLayoutByCommand,
   validateControllerProfile,
   validateRawArtifactWithProfile,
   validateWaveformWithProfile,
 } from "./validators.js";
 import type {
+  ArtifactFormat,
   CodecDecodeResult,
   CodecTrace,
+  ControllerMode,
   ControllerProfile,
   EncodedNumber,
+  EncodedNumberRule,
   LevelRef,
   PayloadLayout,
-  PayloadKind,
-  RawByteLayout,
-  RawByteRange,
   RawArtifact,
-  RawArtifactKind,
+  RawByteRange,
   SsdTimingGroup,
   UcState,
   WaveformIR,
   WaveformTrack,
 } from "./schema.js";
 
+export interface DecodeRawPayloadOptions {
+  readonly format: ArtifactFormat;
+  readonly controllerModeId: string;
+  readonly layoutId?: string;
+  readonly commandByte?: number;
+  readonly provenance?: string;
+}
+
+export interface EncodeWaveformOptions {
+  readonly controllerModeId: string;
+  readonly baseArtifact?: RawArtifact;
+}
+
 export const normalizeBytes = (bytes: Iterable<number>): number[] =>
   Array.from(bytes, (byte) => {
     if (!Number.isInteger(byte) || byte < 0 || byte > 0xff) {
       throw new RangeError(`byte must be an integer from 0 to 255: ${byte}`);
     }
-
     return byte;
   });
 
-export const rawArtifactFromBytes = (
-  id: string,
-  profileId: string,
-  bytes: Iterable<number>,
-): RawArtifact => ({
-  id,
-  kind: "binaryBlob",
-  profileId,
-  payloadKind: "rawBytes",
-  bytes: normalizeBytes(bytes),
-});
-
 export const bytesFromRawArtifact = (artifact: RawArtifact): Uint8Array => {
-  if (artifact.kind === "otpDumpReadOnly") {
-    throw new Error(`raw artifact ${artifact.id} is read-only`);
-  }
-
   return Uint8Array.from(normalizeBytes(artifact.bytes));
 };
 
@@ -70,17 +68,17 @@ export const parseCArray = (source: string): number[] => {
     const token = match[0];
     const start = match.index ?? 0;
     const separator = body.slice(previousEnd, start).replace(/\s/g, "");
-
     if (tokens.length === 0) {
       if (separator.length > 0) {
         throw new Error(`invalid C array token: ${separator}`);
       }
-    } else if (separator.length === 0) {
-      throw new Error(`missing C array comma before ${token}`);
     } else if (separator !== ",") {
-      throw new Error(`invalid C array token: ${separator}`);
+      throw new Error(
+        separator.length === 0
+          ? `missing C array comma before ${token}`
+          : `invalid C array token: ${separator}`,
+      );
     }
-
     tokens.push(token);
     previousEnd = start + token.length;
   }
@@ -97,7 +95,6 @@ export const parseCArray = (source: string): number[] => {
     tokens.map((token) => {
       const sign = token.startsWith("-") ? -1 : 1;
       const unsigned = token.replace(/^[+-]/, "");
-
       return unsigned.toLowerCase().startsWith("0x")
         ? sign * Number.parseInt(unsigned.slice(2), 16)
         : sign * Number.parseInt(unsigned, 10);
@@ -116,10 +113,8 @@ export const formatCArray = (
   if (!Number.isInteger(columns) || columns <= 0) {
     throw new RangeError(`columns must be a positive integer: ${columns}`);
   }
-
   const normalized = normalizeBytes(bytes);
   const rows: string[] = [];
-
   for (let offset = 0; offset < normalized.length; offset += columns) {
     rows.push(
       normalized
@@ -128,99 +123,51 @@ export const formatCArray = (
         .join(", "),
     );
   }
-
   const body = rows.map((row) => `  ${row}`).join(",\n");
-
-  return `const unsigned char ${name}[${normalized.length}] = {\n${body}\n};\n`;
+  return `static const unsigned char ${name}[${normalized.length}] = {\n${body}\n};\n`;
 };
 
-const artifactKindForPayload = (payloadKind: PayloadKind): RawArtifactKind => {
-  if (payloadKind === "cArray") {
-    return "cArray";
-  }
-
-  if (payloadKind === "registerPayload") {
-    return "registerPayload";
-  }
-
-  return "binaryBlob";
-};
-
-const traceRawBytes = (
-  layout: RawByteLayout | undefined,
-  bytes: readonly number[],
-): CodecTrace[] => {
-  const ranges = layout?.byteRanges ?? [];
-
-  if (ranges.length === 0) {
-    return bytes.map((_, byteOffset) => ({
-      path: `bytes.${byteOffset}`,
-      byteOffset,
-    }));
-  }
-
-  return bytes.map((_, byteOffset) => {
-    const range = ranges.find(
-      (candidate) =>
-        byteOffset >= candidate.offset &&
-        byteOffset < candidate.offset + candidate.length,
-    );
-
-    if (range) {
-      return {
-        path: `${range.label}.${byteOffset - range.offset}`,
-        byteOffset,
-      };
-    }
-
-    return {
-      path: `bytes.${byteOffset}`,
-      byteOffset,
-    };
-  });
-};
-
-const rawByteLayoutForDecode = (
-  profile: ControllerProfile,
-  layoutId: string | undefined,
-): RawByteLayout | undefined => {
-  if (layoutId) {
-    return findPayloadLayout(profile, layoutId);
-  }
-
-  if (profile.rawByteLayout) {
-    return profile.rawByteLayout;
-  }
-
-  return profile.payloadLayouts?.length === 1
-    ? profile.payloadLayouts[0]
-    : undefined;
-};
-
-const encodedByte = (raw: number): EncodedNumber => ({
+const decodeNumber = (raw: number, rule: EncodedNumberRule): EncodedNumber => ({
   raw,
-  semantic: raw,
-  special: "none",
+  semantic: raw + rule.semanticOffset,
+  special: raw === 0 ? (rule.zeroSpecial ?? "none") : "none",
 });
+
+const encodeNumber = (
+  value: EncodedNumber,
+  rule: EncodedNumberRule,
+  path: string,
+): number => {
+  if (!Number.isInteger(value.raw) || value.raw < 0 || value.raw > 0xff) {
+    throw new Error(`${path}.raw must be an integer from 0 to 255`);
+  }
+  const expectedSemantic = value.raw + rule.semanticOffset;
+  const expectedSpecial =
+    value.raw === 0 ? (rule.zeroSpecial ?? "none") : "none";
+  if (
+    value.semantic !== expectedSemantic ||
+    value.special !== expectedSpecial
+  ) {
+    throw new Error(
+      `${path} must encode raw=${value.raw}, semantic=${expectedSemantic}, special=${expectedSpecial}`,
+    );
+  }
+  return value.raw;
+};
 
 const levelRefByRawCode = (
   profile: ControllerProfile,
   paletteId: string,
   rawCode: number,
 ): LevelRef => {
-  const palette = profile.levelPalettes.find(
-    (candidate) => candidate.id === paletteId,
-  );
-  const level = palette?.levels.find(
-    (candidate) => candidate.rawCode === rawCode,
-  );
-
+  const level = profile.levelPalettes
+    .find((candidate) => candidate.id === paletteId)
+    ?.levels.find((candidate) => candidate.rawCode === rawCode);
   if (!level) {
     throw new Error(
       `profile ${profile.id} lacks level ${rawCode} in ${paletteId}`,
     );
   }
-
   return level;
 };
 
@@ -233,72 +180,21 @@ const decodeUcLevelSelection = (
     levelRefByRawCode(profile, paletteId, (packed >> shift) & 0b11),
   );
 
-const ucLayoutStateCount = (layout: PayloadLayout): number | undefined => {
-  if (layout.payloadLength === undefined || layout.payloadLength % 6 !== 0) {
-    return undefined;
+const packUcLevelSelection = (levels: readonly LevelRef[]): number => {
+  if (levels.length !== 4) {
+    throw new Error("UC state levelSelection must contain four levels");
   }
-
-  return layout.payloadLength / 6;
-};
-
-const traceUcStateTableFields = (
-  profile: ControllerProfile,
-  layout: PayloadLayout,
-): CodecTrace[] | undefined => {
-  if (
-    !profile.storageModels.includes("ucPerTrackStateTable") ||
-    !layout.trackId
-  ) {
-    return undefined;
-  }
-
-  const stateCount = ucLayoutStateCount(layout);
-  if (stateCount === undefined) {
-    return undefined;
-  }
-
-  const levelBitRanges = [
-    [6, 7],
-    [4, 5],
-    [2, 3],
-    [0, 1],
-  ] as const;
-  const traces: CodecTrace[] = [];
-
-  for (let state = 0; state < stateCount; state += 1) {
-    const offset = state * 6;
-
-    levelBitRanges.forEach((bitRange, level) => {
-      traces.push({
-        path: `waveform.tracks.0.states.${state}.levelSelection.${level}`,
-        byteOffset: offset,
-        bitRange,
-      });
-    });
-
-    for (let frame = 0; frame < 4; frame += 1) {
-      traces.push({
-        path: `waveform.tracks.0.states.${state}.frames.${frame}`,
-        byteOffset: offset + 1 + frame,
-      });
+  return levels.reduce((packed, level, index) => {
+    if (
+      !Number.isInteger(level.rawCode) ||
+      level.rawCode < 0 ||
+      level.rawCode > 3
+    ) {
+      throw new Error(`UC level raw code must be 0..3: ${level.rawCode}`);
     }
-
-    traces.push({
-      path: `waveform.tracks.0.states.${state}.repeat`,
-      byteOffset: offset + 5,
-    });
-  }
-
-  return traces;
+    return packed | (level.rawCode << (6 - index * 2));
+  }, 0);
 };
-
-interface SsdSharedTimingShape {
-  readonly groupRanges: readonly RawByteRange[];
-  readonly trackRanges: readonly RawByteRange[];
-  readonly frameRateRange?: RawByteRange;
-  readonly phasesPerGroup: number;
-  readonly payloadLength: number;
-}
 
 const numberedRange = (
   ranges: readonly RawByteRange[],
@@ -307,7 +203,6 @@ const numberedRange = (
   ranges
     .map((range) => {
       const match = new RegExp(`^${prefix}(\\d+)\\.`).exec(range.label);
-
       return match ? { index: Number(match[1]), range } : undefined;
     })
     .filter((entry): entry is { index: number; range: RawByteRange } =>
@@ -316,190 +211,48 @@ const numberedRange = (
     .sort((left, right) => left.index - right.index)
     .map((entry) => entry.range);
 
-const ssdSharedTimingShape = (
+interface SsdShape {
+  readonly groupRanges: readonly RawByteRange[];
+  readonly trackRanges: readonly RawByteRange[];
+  readonly frameRateRange?: RawByteRange;
+  readonly groupCount: number;
+  readonly phasesPerGroup: number;
+  readonly payloadLength: number;
+}
+
+const ssdShape = (
   profile: ControllerProfile,
   layout: PayloadLayout,
-): SsdSharedTimingShape | undefined => {
-  if (
-    !profile.storageModels.includes("ssdSharedTiming") ||
-    layout.trackId ||
-    !layout.byteRanges
-  ) {
+): SsdShape | undefined => {
+  const declared = profile.ssdWaveformShape;
+  const ranges = layout.byteRanges;
+  if (!declared || !ranges || layout.trackId) {
     return undefined;
   }
-
-  const groupRanges = numberedRange(layout.byteRanges, "group");
-  const trackRanges = numberedRange(layout.byteRanges, "lut");
-  const firstGroupRange = groupRanges[0];
-
+  const groupRanges = numberedRange(ranges, "group");
+  const trackRanges = numberedRange(ranges, "lut");
   if (
-    !firstGroupRange ||
-    groupRanges.length === 0 ||
+    groupRanges.length !== declared.groupCount ||
     trackRanges.length !== profile.trackDefinitions.length ||
-    firstGroupRange.length < 2 ||
-    groupRanges.some((range) => range.length !== firstGroupRange.length) ||
-    trackRanges.some((range) => range.length !== groupRanges.length)
+    groupRanges.some((range) => range.length !== declared.phasesPerGroup + 1) ||
+    trackRanges.some((range) => range.length !== declared.groupCount)
   ) {
     return undefined;
   }
-
-  const frameRateRange = layout.byteRanges.find(
-    (range) => range.label === "frameRate",
-  );
-
+  const frameRateRange = ranges.find((range) => range.label === "frameRate");
   return {
     groupRanges,
     trackRanges,
     ...(frameRateRange ? { frameRateRange } : {}),
-    phasesPerGroup: firstGroupRange.length - 1,
+    groupCount: declared.groupCount,
+    phasesPerGroup: declared.phasesPerGroup,
     payloadLength:
       layout.payloadLength ??
-      Math.max(
-        ...layout.byteRanges.map((range) => range.offset + range.length),
-      ),
+      Math.max(...ranges.map((range) => range.offset + range.length)),
   };
 };
 
-const traceSsdSharedTimingFields = (
-  profile: ControllerProfile,
-  layout: PayloadLayout,
-): CodecTrace[] | undefined => {
-  const shape = ssdSharedTimingShape(profile, layout);
-
-  if (!shape || shape.phasesPerGroup > 4) {
-    return undefined;
-  }
-
-  const bitRanges = [
-    [6, 7],
-    [4, 5],
-    [2, 3],
-    [0, 1],
-  ] as const;
-  const traces: CodecTrace[] = [];
-
-  shape.trackRanges.forEach((range, trackIndex) => {
-    shape.groupRanges.forEach((_, groupIndex) => {
-      for (let phase = 0; phase < shape.phasesPerGroup; phase += 1) {
-        const bitRange = bitRanges[phase];
-
-        if (!bitRange) {
-          continue;
-        }
-
-        traces.push({
-          path: `waveform.tracks.${trackIndex}.phaseLevels.${
-            groupIndex * shape.phasesPerGroup + phase
-          }`,
-          byteOffset: range.offset + groupIndex,
-          bitRange,
-        });
-      }
-    });
-  });
-
-  shape.groupRanges.forEach((range, groupIndex) => {
-    for (let phase = 0; phase < shape.phasesPerGroup; phase += 1) {
-      traces.push({
-        path: `waveform.sharedTiming.${groupIndex}.phases.${phase}.frames`,
-        byteOffset: range.offset + phase,
-      });
-    }
-
-    traces.push({
-      path: `waveform.sharedTiming.${groupIndex}.repeat`,
-      byteOffset: range.offset + shape.phasesPerGroup,
-    });
-  });
-
-  if (shape.frameRateRange) {
-    for (let index = 0; index < shape.frameRateRange.length; index += 1) {
-      traces.push({
-        path: `waveform.globalFields.frameRate.${index}`,
-        byteOffset: shape.frameRateRange.offset + index,
-      });
-    }
-  }
-
-  return traces;
-};
-
-const decodeUcStateTableWaveform = (
-  artifact: RawArtifact,
-  profile: ControllerProfile,
-  layout: PayloadLayout,
-): WaveformIR | undefined => {
-  if (
-    !profile.storageModels.includes("ucPerTrackStateTable") ||
-    !layout.trackId
-  ) {
-    return undefined;
-  }
-
-  const stateCount = ucLayoutStateCount(layout);
-  const track = profile.trackDefinitions.find(
-    (candidate) => candidate.id === layout.trackId,
-  );
-
-  if (stateCount === undefined || !track) {
-    return undefined;
-  }
-
-  const states: UcState[] = Array.from({ length: stateCount }, (_, index) => {
-    const offset = index * 6;
-    const levelByte = artifact.bytes[offset];
-    const frame0 = artifact.bytes[offset + 1];
-    const frame1 = artifact.bytes[offset + 2];
-    const frame2 = artifact.bytes[offset + 3];
-    const frame3 = artifact.bytes[offset + 4];
-    const repeat = artifact.bytes[offset + 5];
-
-    if (
-      levelByte === undefined ||
-      frame0 === undefined ||
-      frame1 === undefined ||
-      frame2 === undefined ||
-      frame3 === undefined ||
-      repeat === undefined
-    ) {
-      throw new Error(`payload ${artifact.id} is shorter than ${layout.id}`);
-    }
-
-    return {
-      index,
-      levelSelection: decodeUcLevelSelection(
-        profile,
-        track.paletteId,
-        levelByte,
-      ),
-      frames: [
-        encodedByte(frame0),
-        encodedByte(frame1),
-        encodedByte(frame2),
-        encodedByte(frame3),
-      ],
-      repeat: encodedByte(repeat),
-    };
-  });
-
-  return {
-    id: `${artifact.id}.waveform`,
-    storageModel: "ucPerTrackStateTable",
-    tracks: [
-      {
-        id: track.id,
-        rawName: track.rawName,
-        role: track.role,
-        levelPaletteId: track.paletteId,
-        states,
-      },
-    ],
-    levelPalettes: profile.levelPalettes,
-    rawBindings: { [track.id]: artifact.id },
-  };
-};
-
-const decodeSsdPhaseLevels = (
+const decodeSsdLevels = (
   profile: ControllerProfile,
   paletteId: string,
   packed: number,
@@ -511,46 +264,134 @@ const decodeSsdPhaseLevels = (
       levelRefByRawCode(profile, paletteId, (packed >> shift) & 0b11),
     );
 
-const decodeSsdSharedTimingWaveform = (
+const packSsdLevels = (
+  levels: readonly LevelRef[],
+  phasesPerGroup: number,
+): number => {
+  if (levels.length !== phasesPerGroup || phasesPerGroup > 4) {
+    throw new Error(
+      `SSD phase level group must contain ${phasesPerGroup} levels`,
+    );
+  }
+  return levels.reduce((packed, level, index) => {
+    if (
+      !Number.isInteger(level.rawCode) ||
+      level.rawCode < 0 ||
+      level.rawCode > 3
+    ) {
+      throw new Error(`SSD level raw code must be 0..3: ${level.rawCode}`);
+    }
+    return packed | (level.rawCode << (6 - index * 2));
+  }, 0);
+};
+
+const decodeUcWaveform = (
+  artifact: RawArtifact,
+  profile: ControllerProfile,
+  layout: PayloadLayout,
+  mode: ControllerMode,
+): WaveformIR | undefined => {
+  if (!layout.trackId || layout.encodedStateCount === undefined) {
+    return undefined;
+  }
+  const definition = profile.trackDefinitions.find(
+    (candidate) => candidate.id === layout.trackId,
+  );
+  const activeStateCount = mode.activeStateCountByTrack[layout.trackId];
+  if (!definition || activeStateCount === undefined) {
+    return undefined;
+  }
+  const states: UcState[] = Array.from(
+    { length: activeStateCount },
+    (_, index) => {
+      const offset = index * 6;
+      const bytes = artifact.bytes.slice(offset, offset + 6);
+      if (bytes.length !== 6) {
+        throw new Error(`payload ${artifact.id} lacks UC state ${index}`);
+      }
+      const [levelByte, frame0, frame1, frame2, frame3, repeat] = bytes;
+      if (
+        levelByte === undefined ||
+        frame0 === undefined ||
+        frame1 === undefined ||
+        frame2 === undefined ||
+        frame3 === undefined ||
+        repeat === undefined
+      ) {
+        throw new Error(`payload ${artifact.id} lacks UC state ${index}`);
+      }
+      return {
+        index,
+        levelSelection: decodeUcLevelSelection(
+          profile,
+          definition.paletteId,
+          levelByte,
+        ),
+        frames: [frame0, frame1, frame2, frame3].map((raw) =>
+          decodeNumber(raw, profile.timingEncoding.frames),
+        ),
+        repeat: decodeNumber(repeat, profile.timingEncoding.repeat),
+      };
+    },
+  );
+
+  return {
+    id: `${artifact.id}.waveform`,
+    storageModel: "ucPerTrackStateTable",
+    tracks: [
+      {
+        id: definition.id,
+        rawName: definition.rawName,
+        role: definition.role,
+        levelPaletteId: definition.paletteId,
+        states,
+      },
+    ],
+    levelPalettes: profile.levelPalettes,
+    rawBindings: { [definition.id]: artifact.id },
+  };
+};
+
+const decodeSsdWaveform = (
   artifact: RawArtifact,
   profile: ControllerProfile,
   layout: PayloadLayout,
 ): WaveformIR | undefined => {
-  const shape = ssdSharedTimingShape(profile, layout);
-
-  if (!shape || shape.phasesPerGroup > 4) {
+  const shape = ssdShape(profile, layout);
+  if (!shape) {
     return undefined;
   }
-
   const sharedTiming: SsdTimingGroup[] = shape.groupRanges.map(
     (range, index) => ({
       index,
-      repeat: encodedByte(
+      repeat: decodeNumber(
         artifact.bytes[range.offset + shape.phasesPerGroup] ?? 0,
+        profile.timingEncoding.repeat,
       ),
-      phases: Array.from({ length: shape.phasesPerGroup }, (_, phase) => ({
-        label: `phase${phase}`,
-        frames: encodedByte(artifact.bytes[range.offset + phase] ?? 0),
+      phases: Array.from({ length: shape.phasesPerGroup }, (_, phaseIndex) => ({
+        label: `phase${phaseIndex}`,
+        frames: decodeNumber(
+          artifact.bytes[range.offset + phaseIndex] ?? 0,
+          profile.timingEncoding.frames,
+        ),
       })),
     }),
   );
   const tracks: WaveformTrack[] = profile.trackDefinitions.map(
-    (track, index) => {
-      const range = shape.trackRanges[index];
-
+    (definition, trackIndex) => {
+      const range = shape.trackRanges[trackIndex];
       if (!range) {
-        throw new Error(`layout ${layout.id} lacks range for ${track.id}`);
+        throw new Error(`layout ${layout.id} lacks ${definition.id}`);
       }
-
       return {
-        id: track.id,
-        rawName: track.rawName,
-        role: track.role,
-        levelPaletteId: track.paletteId,
+        id: definition.id,
+        rawName: definition.rawName,
+        role: definition.role,
+        levelPaletteId: definition.paletteId,
         phaseLevels: shape.groupRanges.flatMap((_, groupIndex) =>
-          decodeSsdPhaseLevels(
+          decodeSsdLevels(
             profile,
-            track.paletteId,
+            definition.paletteId,
             artifact.bytes[range.offset + groupIndex] ?? 0,
             shape.phasesPerGroup,
           ),
@@ -558,10 +399,6 @@ const decodeSsdSharedTimingWaveform = (
       };
     },
   );
-  const rawBindings = Object.fromEntries(
-    profile.trackDefinitions.map((track) => [track.id, artifact.id]),
-  );
-
   return {
     id: `${artifact.id}.waveform`,
     storageModel: "ssdSharedTiming",
@@ -578,70 +415,420 @@ const decodeSsdSharedTimingWaveform = (
           },
         }
       : {}),
-    rawBindings,
+    rawBindings: Object.fromEntries(
+      profile.trackDefinitions.map((definition) => [
+        definition.id,
+        artifact.id,
+      ]),
+    ),
   };
 };
 
-const decodeWaveform = (
-  artifact: RawArtifact,
-  profile: ControllerProfile,
-): WaveformIR | undefined => {
-  const layout = artifact.layoutId
-    ? findPayloadLayout(profile, artifact.layoutId)
-    : undefined;
-
-  if (!layout) {
-    return undefined;
+const traceUc = (
+  layout: PayloadLayout,
+  activeStateCount: number,
+): CodecTrace[] => {
+  const traces: CodecTrace[] = [];
+  const ranges = [
+    [6, 7],
+    [4, 5],
+    [2, 3],
+    [0, 1],
+  ] as const;
+  for (let state = 0; state < activeStateCount; state += 1) {
+    const offset = state * 6;
+    ranges.forEach((bitRange, level) => {
+      traces.push({
+        path: `waveform.tracks.0.states.${state}.levelSelection.${level}`,
+        byteOffset: offset,
+        bitRange,
+        kind: "field",
+      });
+    });
+    for (let frame = 0; frame < 4; frame += 1) {
+      traces.push({
+        path: `waveform.tracks.0.states.${state}.frames.${frame}`,
+        byteOffset: offset + 1 + frame,
+        kind: "field",
+      });
+    }
+    traces.push({
+      path: `waveform.tracks.0.states.${state}.repeat`,
+      byteOffset: offset + 5,
+      kind: "field",
+    });
   }
+  for (
+    let state = activeStateCount;
+    state < (layout.encodedStateCount ?? activeStateCount);
+    state += 1
+  ) {
+    for (let byteIndex = 0; byteIndex < 6; byteIndex += 1) {
+      traces.push({
+        path: `inactiveStates.${state}.bytes.${byteIndex}`,
+        byteOffset: state * 6 + byteIndex,
+        kind: "inactive",
+      });
+    }
+  }
+  return traces;
+};
 
-  return (
-    decodeUcStateTableWaveform(artifact, profile, layout) ??
-    decodeSsdSharedTimingWaveform(artifact, profile, layout)
-  );
+const traceSsd = (
+  profile: ControllerProfile,
+  layout: PayloadLayout,
+): CodecTrace[] => {
+  const shape = ssdShape(profile, layout);
+  if (!shape) {
+    return [];
+  }
+  const bitRanges = [
+    [6, 7],
+    [4, 5],
+    [2, 3],
+    [0, 1],
+  ] as const;
+  const traces: CodecTrace[] = [];
+  shape.trackRanges.forEach((range, trackIndex) => {
+    shape.groupRanges.forEach((_, groupIndex) => {
+      for (
+        let phaseIndex = 0;
+        phaseIndex < shape.phasesPerGroup;
+        phaseIndex += 1
+      ) {
+        const bitRange = bitRanges[phaseIndex];
+        if (!bitRange) {
+          continue;
+        }
+        traces.push({
+          path: `waveform.tracks.${trackIndex}.phaseLevels.${
+            groupIndex * shape.phasesPerGroup + phaseIndex
+          }`,
+          byteOffset: range.offset + groupIndex,
+          bitRange,
+          kind: "field",
+        });
+      }
+    });
+  });
+  shape.groupRanges.forEach((range, groupIndex) => {
+    for (
+      let phaseIndex = 0;
+      phaseIndex < shape.phasesPerGroup;
+      phaseIndex += 1
+    ) {
+      traces.push({
+        path: `waveform.sharedTiming.${groupIndex}.phases.${phaseIndex}.frames`,
+        byteOffset: range.offset + phaseIndex,
+        kind: "field",
+      });
+    }
+    traces.push({
+      path: `waveform.sharedTiming.${groupIndex}.repeat`,
+      byteOffset: range.offset + shape.phasesPerGroup,
+      kind: "field",
+    });
+  });
+  if (shape.frameRateRange) {
+    for (let index = 0; index < shape.frameRateRange.length; index += 1) {
+      traces.push({
+        path: `waveform.globalFields.frameRate.${index}`,
+        byteOffset: shape.frameRateRange.offset + index,
+        kind: "field",
+      });
+    }
+  }
+  return traces;
+};
+
+const traceCoverage = (
+  bytes: readonly number[],
+  layout: PayloadLayout | undefined,
+  traces: readonly CodecTrace[],
+): CodecTrace[] => {
+  const result = [...traces];
+  const covered = new Set(traces.map((trace) => trace.byteOffset));
+  for (let byteOffset = 0; byteOffset < bytes.length; byteOffset += 1) {
+    if (covered.has(byteOffset)) {
+      continue;
+    }
+    const reservedMask = layout?.reservedMaskByOffset?.[byteOffset];
+    result.push({
+      path:
+        reservedMask === undefined
+          ? `unknownBytes.${byteOffset}`
+          : `reservedBytes.${byteOffset}`,
+      byteOffset,
+      kind: reservedMask === undefined ? "unknown" : "reserved",
+    });
+  }
+  return result;
 };
 
 export const decodeRawPayload = (
   id: string,
   profile: ControllerProfile,
   bytes: Iterable<number>,
-  payloadKind: PayloadKind = "registerPayload",
-  layoutId?: string,
+  options: DecodeRawPayloadOptions,
 ): CodecDecodeResult => {
   const normalized = normalizeBytes(bytes);
-  const layout = rawByteLayoutForDecode(profile, layoutId);
-  const payloadLayout = layoutId
-    ? findPayloadLayout(profile, layoutId)
+  const layoutById = options.layoutId
+    ? findPayloadLayout(profile, options.layoutId)
     : undefined;
-  const rawArtifact: RawArtifact = {
+  const layoutByCommand =
+    options.commandByte !== undefined
+      ? findPayloadLayoutByCommand(profile, options.commandByte)
+      : undefined;
+  const layout = layoutById ?? layoutByCommand;
+  const artifact: RawArtifact = {
     id,
-    kind: artifactKindForPayload(payloadKind),
+    format: options.format,
     profileId: profile.id,
-    ...(layoutId ? { layoutId } : {}),
-    payloadKind,
+    controllerModeId: options.controllerModeId,
+    ...(options.layoutId
+      ? { layoutId: options.layoutId }
+      : layout
+        ? { layoutId: layout.id }
+        : {}),
+    payloadKind: "registerLutPayload",
+    ...(options.commandByte !== undefined
+      ? { commandByte: options.commandByte }
+      : layout?.commandByte !== undefined
+        ? { commandByte: layout.commandByte }
+        : {}),
     bytes: normalized,
     ...(layout?.byteRanges ? { byteRanges: layout.byteRanges } : {}),
+    ...(options.provenance ? { provenance: options.provenance } : {}),
   };
   const diagnostics = [
     ...validateControllerProfile(profile),
-    ...validateRawArtifactWithProfile(rawArtifact, profile),
+    ...validateRawArtifactWithProfile(artifact, profile),
   ];
+  const mode = findControllerMode(profile, options.controllerModeId);
   const hasErrors = diagnostics.some(
     (diagnostic) => diagnostic.severity === "error",
   );
-  const waveform = hasErrors ? undefined : decodeWaveform(rawArtifact, profile);
-  const traces =
-    payloadLayout && waveform
-      ? (traceUcStateTableFields(profile, payloadLayout) ??
-        traceSsdSharedTimingFields(profile, payloadLayout) ??
-        traceRawBytes(layout, normalized))
-      : traceRawBytes(layout, normalized);
+  const waveform =
+    !hasErrors && layout && mode
+      ? profile.storageModels.includes("ssdSharedTiming")
+        ? decodeSsdWaveform(artifact, profile, layout)
+        : decodeUcWaveform(artifact, profile, layout, mode)
+      : undefined;
+  const fieldTraces =
+    waveform && layout && mode
+      ? profile.storageModels.includes("ssdSharedTiming")
+        ? traceSsd(profile, layout)
+        : traceUc(
+            layout,
+            layout.trackId
+              ? (mode.activeStateCountByTrack[layout.trackId] ?? 0)
+              : 0,
+          )
+      : [];
 
   return {
     ...(waveform ? { waveform } : {}),
-    rawArtifact,
-    traces,
+    rawArtifact: artifact,
+    traces: traceCoverage(normalized, layout, fieldTraces),
     diagnostics,
   };
+};
+
+const basePayload = (
+  layout: PayloadLayout,
+  mode: ControllerMode,
+  baseArtifact: RawArtifact | undefined,
+): number[] => {
+  const length = layout.payloadLength ?? 0;
+  if (!baseArtifact) {
+    return Array(length).fill(0) as number[];
+  }
+  if (
+    baseArtifact.layoutId !== layout.id ||
+    baseArtifact.controllerModeId !== mode.id ||
+    baseArtifact.bytes.length !== length
+  ) {
+    throw new Error(
+      `base artifact ${baseArtifact.id} does not match ${layout.id}/${mode.id}`,
+    );
+  }
+  return normalizeBytes(baseArtifact.bytes);
+};
+
+const encodedArtifact = (
+  id: string,
+  profile: ControllerProfile,
+  mode: ControllerMode,
+  layout: PayloadLayout,
+  bytes: readonly number[],
+): RawArtifact => ({
+  id,
+  format: "registerPayload",
+  profileId: profile.id,
+  controllerModeId: mode.id,
+  layoutId: layout.id,
+  payloadKind: "registerLutPayload",
+  ...(layout.commandByte !== undefined
+    ? { commandByte: layout.commandByte }
+    : {}),
+  bytes: normalizeBytes(bytes),
+  ...(layout.byteRanges ? { byteRanges: layout.byteRanges } : {}),
+});
+
+const encodeUcWaveform = (
+  id: string,
+  waveform: WaveformIR,
+  profile: ControllerProfile,
+  layout: PayloadLayout,
+  mode: ControllerMode,
+  baseArtifact: RawArtifact | undefined,
+): RawArtifact => {
+  if (!layout.trackId) {
+    throw new Error(`layout ${layout.id} has no UC track`);
+  }
+  const track = waveform.tracks.find(
+    (candidate) => candidate.id === layout.trackId,
+  );
+  const activeStateCount = mode.activeStateCountByTrack[layout.trackId];
+  if (!track?.states || activeStateCount === undefined) {
+    throw new Error(`waveform lacks active state table for ${layout.trackId}`);
+  }
+  if (track.states.length !== activeStateCount) {
+    throw new Error(
+      `track ${track.id} has ${track.states.length} states, expected ${activeStateCount}`,
+    );
+  }
+  const bytes = basePayload(layout, mode, baseArtifact);
+  track.states.forEach((state, index) => {
+    if (state.index !== index || state.frames.length !== 4) {
+      throw new Error(`UC state ${index} has an invalid shape`);
+    }
+    const offset = index * 6;
+    bytes[offset] = packUcLevelSelection(state.levelSelection);
+    state.frames.forEach((frame, frameIndex) => {
+      bytes[offset + 1 + frameIndex] = encodeNumber(
+        frame,
+        profile.timingEncoding.frames,
+        `tracks.${track.id}.states.${index}.frames.${frameIndex}`,
+      );
+    });
+    bytes[offset + 5] = encodeNumber(
+      state.repeat,
+      profile.timingEncoding.repeat,
+      `tracks.${track.id}.states.${index}.repeat`,
+    );
+  });
+  return encodedArtifact(id, profile, mode, layout, bytes);
+};
+
+const encodeSsdWaveform = (
+  id: string,
+  waveform: WaveformIR,
+  profile: ControllerProfile,
+  layout: PayloadLayout,
+  mode: ControllerMode,
+  baseArtifact: RawArtifact | undefined,
+): RawArtifact => {
+  const shape = ssdShape(profile, layout);
+  if (!shape || !waveform.sharedTiming) {
+    throw new Error(`layout ${layout.id} cannot encode this SSD waveform`);
+  }
+  const bytes = basePayload(layout, mode, baseArtifact);
+  profile.trackDefinitions.forEach((definition, trackIndex) => {
+    const track = waveform.tracks.find(
+      (candidate) => candidate.id === definition.id,
+    );
+    const range = shape.trackRanges[trackIndex];
+    if (!track?.phaseLevels || !range) {
+      throw new Error(`waveform lacks phase levels for ${definition.id}`);
+    }
+    shape.groupRanges.forEach((_, groupIndex) => {
+      const levelOffset = groupIndex * shape.phasesPerGroup;
+      bytes[range.offset + groupIndex] = packSsdLevels(
+        track.phaseLevels?.slice(
+          levelOffset,
+          levelOffset + shape.phasesPerGroup,
+        ) ?? [],
+        shape.phasesPerGroup,
+      );
+    });
+  });
+  waveform.sharedTiming.forEach((group, groupIndex) => {
+    const range = shape.groupRanges[groupIndex];
+    if (!range) {
+      throw new Error(`layout ${layout.id} lacks timing group ${groupIndex}`);
+    }
+    group.phases.forEach((phase, phaseIndex) => {
+      bytes[range.offset + phaseIndex] = encodeNumber(
+        phase.frames,
+        profile.timingEncoding.frames,
+        `sharedTiming.${groupIndex}.phases.${phaseIndex}.frames`,
+      );
+    });
+    bytes[range.offset + shape.phasesPerGroup] = encodeNumber(
+      group.repeat,
+      profile.timingEncoding.repeat,
+      `sharedTiming.${groupIndex}.repeat`,
+    );
+  });
+  if (shape.frameRateRange) {
+    const frameRateRange = shape.frameRateRange;
+    const value = waveform.globalFields?.frameRate;
+    if (value !== undefined) {
+      if (!Array.isArray(value) || value.length !== frameRateRange.length) {
+        throw new Error(
+          `globalFields.frameRate must contain ${frameRateRange.length} bytes`,
+        );
+      }
+      normalizeBytes(value.map(Number)).forEach((byte, index) => {
+        bytes[frameRateRange.offset + index] = byte;
+      });
+    }
+  }
+  return encodedArtifact(id, profile, mode, layout, bytes);
+};
+
+export const encodeWaveformPayload = (
+  id: string,
+  waveform: WaveformIR,
+  profile: ControllerProfile,
+  layoutId: string,
+  options: EncodeWaveformOptions,
+): RawArtifact => {
+  assertNoErrors(validateControllerProfile(profile));
+  const layout = findPayloadLayout(profile, layoutId);
+  const mode = findControllerMode(profile, options.controllerModeId);
+  if (!layout) {
+    throw new Error(`profile ${profile.id} does not define ${layoutId}`);
+  }
+  if (!mode) {
+    throw new Error(
+      `profile ${profile.id} does not define mode ${options.controllerModeId}`,
+    );
+  }
+  assertNoErrors(
+    validateWaveformWithProfile(waveform, profile, options.controllerModeId),
+  );
+  const artifact =
+    waveform.storageModel === "ucPerTrackStateTable"
+      ? encodeUcWaveform(
+          id,
+          waveform,
+          profile,
+          layout,
+          mode,
+          options.baseArtifact,
+        )
+      : encodeSsdWaveform(
+          id,
+          waveform,
+          profile,
+          layout,
+          mode,
+          options.baseArtifact,
+        );
+  assertNoErrors(validateRawArtifactWithProfile(artifact, profile));
+  return artifact;
 };
 
 export const encodeRawPayload = (
@@ -650,286 +837,5 @@ export const encodeRawPayload = (
 ): Uint8Array => {
   assertNoErrors(validateControllerProfile(profile));
   assertNoErrors(validateRawArtifactWithProfile(artifact, profile));
-
   return bytesFromRawArtifact(artifact);
-};
-
-const packUcLevelSelection = (levels: readonly LevelRef[]): number => {
-  if (levels.length !== 4) {
-    throw new Error(`UC state levelSelection must contain 4 levels`);
-  }
-
-  return levels.reduce((packed, level, index) => {
-    if (
-      !Number.isInteger(level.rawCode) ||
-      level.rawCode < 0 ||
-      level.rawCode > 3
-    ) {
-      throw new Error(`UC level raw code must be 0..3: ${level.rawCode}`);
-    }
-
-    return packed | (level.rawCode << (6 - index * 2));
-  }, 0);
-};
-
-const codegenRawByte = (value: EncodedNumber, path: string): number => {
-  if (value.special !== "none") {
-    throw new Error(
-      `${path} special ${value.special} is not codegen-ready for raw byte output`,
-    );
-  }
-
-  return value.raw;
-};
-
-const encodeUcStateTablePayload = (
-  id: string,
-  waveform: WaveformIR,
-  profile: ControllerProfile,
-  layout: PayloadLayout,
-): RawArtifact => {
-  if (waveform.storageModel !== "ucPerTrackStateTable" || !layout.trackId) {
-    throw new Error(
-      `layout ${layout.id} cannot encode ${waveform.storageModel}`,
-    );
-  }
-
-  const track = waveform.tracks.find(
-    (candidate) => candidate.id === layout.trackId,
-  );
-  const stateCount = ucLayoutStateCount(layout);
-
-  if (!track?.states || stateCount === undefined) {
-    throw new Error(`waveform lacks state table for ${layout.trackId}`);
-  }
-
-  if (track.states.length !== stateCount) {
-    throw new Error(
-      `track ${track.id} has ${track.states.length} states, expected ${stateCount}`,
-    );
-  }
-
-  const bytes: number[] = [];
-
-  track.states.forEach((state, index) => {
-    if (state.index !== index) {
-      throw new Error(`state index ${state.index} does not match ${index}`);
-    }
-
-    if (state.frames.length !== 4) {
-      throw new Error(`UC state ${index} must contain 4 frame fields`);
-    }
-
-    if ((state.flags?.length ?? 0) > 0) {
-      throw new Error(
-        `tracks.${track.id}.states.${index}.flags are not codegen-ready for raw byte output`,
-      );
-    }
-
-    bytes.push(
-      packUcLevelSelection(state.levelSelection),
-      ...state.frames.map((frame, frameIndex) =>
-        codegenRawByte(
-          frame,
-          `tracks.${track.id}.states.${index}.frames.${frameIndex}`,
-        ),
-      ),
-      codegenRawByte(state.repeat, `tracks.${track.id}.states.${index}.repeat`),
-    );
-  });
-
-  const rawArtifact: RawArtifact = {
-    id,
-    kind: artifactKindForPayload(layout.payloadKind),
-    profileId: profile.id,
-    layoutId: layout.id,
-    payloadKind: layout.payloadKind,
-    bytes: normalizeBytes(bytes),
-    ...(layout.byteRanges ? { byteRanges: layout.byteRanges } : {}),
-  };
-
-  assertNoErrors(validateRawArtifactWithProfile(rawArtifact, profile));
-
-  return rawArtifact;
-};
-
-const packSsdPhaseLevels = (
-  levels: readonly LevelRef[],
-  trackId: string,
-  groupIndex: number,
-): number => {
-  if (levels.length === 0 || levels.length > 4) {
-    throw new Error(
-      `track ${trackId} group ${groupIndex} must contain 1..4 phase levels`,
-    );
-  }
-
-  return levels.reduce((packed, level, index) => {
-    if (
-      !Number.isInteger(level.rawCode) ||
-      level.rawCode < 0 ||
-      level.rawCode > 3
-    ) {
-      throw new Error(`SSD level raw code must fit 2 bits: ${level.rawCode}`);
-    }
-
-    return packed | (level.rawCode << (6 - index * 2));
-  }, 0);
-};
-
-const globalByteArray = (
-  fields: Readonly<Record<string, unknown>> | undefined,
-  key: string,
-  length: number,
-): number[] => {
-  const value = fields?.[key];
-
-  if (value === undefined) {
-    return Array(length).fill(0);
-  }
-
-  if (!Array.isArray(value) || value.length !== length) {
-    throw new Error(`globalFields.${key} must contain ${length} bytes`);
-  }
-
-  return normalizeBytes(value.map((byte) => Number(byte)));
-};
-
-const encodeSsdSharedTimingPayload = (
-  id: string,
-  waveform: WaveformIR,
-  profile: ControllerProfile,
-  layout: PayloadLayout,
-): RawArtifact => {
-  if (waveform.storageModel !== "ssdSharedTiming") {
-    throw new Error(
-      `layout ${layout.id} cannot encode ${waveform.storageModel}`,
-    );
-  }
-
-  const shape = ssdSharedTimingShape(profile, layout);
-
-  if (!shape || shape.phasesPerGroup > 4) {
-    throw new Error(`layout ${layout.id} is not an SSD shared timing layout`);
-  }
-
-  if (
-    !waveform.sharedTiming ||
-    waveform.sharedTiming.length !== shape.groupRanges.length
-  ) {
-    throw new Error(
-      `waveform sharedTiming must contain ${shape.groupRanges.length} groups`,
-    );
-  }
-
-  const bytes = Array(shape.payloadLength).fill(0);
-
-  profile.trackDefinitions.forEach((definition, trackIndex) => {
-    const track = waveform.tracks.find(
-      (candidate) => candidate.id === definition.id,
-    );
-    const range = shape.trackRanges[trackIndex];
-
-    if (!track?.phaseLevels || !range) {
-      throw new Error(`waveform lacks phase levels for ${definition.id}`);
-    }
-
-    const expectedLevels = shape.groupRanges.length * shape.phasesPerGroup;
-    if (track.phaseLevels.length !== expectedLevels) {
-      throw new Error(
-        `track ${track.id} has ${track.phaseLevels.length} phase levels, expected ${expectedLevels}`,
-      );
-    }
-
-    shape.groupRanges.forEach((_, groupIndex) => {
-      const offset = groupIndex * shape.phasesPerGroup;
-      bytes[range.offset + groupIndex] = packSsdPhaseLevels(
-        track.phaseLevels?.slice(offset, offset + shape.phasesPerGroup) ?? [],
-        track.id,
-        groupIndex,
-      );
-    });
-  });
-
-  waveform.sharedTiming.forEach((group, groupIndex) => {
-    const range = shape.groupRanges[groupIndex];
-
-    if (!range) {
-      throw new Error(`layout ${layout.id} lacks timing group ${groupIndex}`);
-    }
-
-    if (group.index !== groupIndex) {
-      throw new Error(
-        `timing group index ${group.index} does not match ${groupIndex}`,
-      );
-    }
-
-    if (group.phases.length !== shape.phasesPerGroup) {
-      throw new Error(
-        `timing group ${groupIndex} has ${group.phases.length} phases, expected ${shape.phasesPerGroup}`,
-      );
-    }
-
-    group.phases.forEach((phase, phaseIndex) => {
-      bytes[range.offset + phaseIndex] = codegenRawByte(
-        phase.frames,
-        `sharedTiming.${groupIndex}.phases.${phaseIndex}.frames`,
-      );
-    });
-    bytes[range.offset + shape.phasesPerGroup] = codegenRawByte(
-      group.repeat,
-      `sharedTiming.${groupIndex}.repeat`,
-    );
-  });
-
-  if (shape.frameRateRange) {
-    const frameRateRange = shape.frameRateRange;
-
-    globalByteArray(
-      waveform.globalFields,
-      "frameRate",
-      frameRateRange.length,
-    ).forEach((byte, index) => {
-      bytes[frameRateRange.offset + index] = byte;
-    });
-  }
-
-  const rawArtifact: RawArtifact = {
-    id,
-    kind: artifactKindForPayload(layout.payloadKind),
-    profileId: profile.id,
-    layoutId: layout.id,
-    payloadKind: layout.payloadKind,
-    bytes: normalizeBytes(bytes),
-    ...(layout.byteRanges ? { byteRanges: layout.byteRanges } : {}),
-  };
-
-  assertNoErrors(validateRawArtifactWithProfile(rawArtifact, profile));
-
-  return rawArtifact;
-};
-
-export const encodeWaveformPayload = (
-  id: string,
-  waveform: WaveformIR,
-  profile: ControllerProfile,
-  layoutId: string,
-): RawArtifact => {
-  assertNoErrors(validateControllerProfile(profile));
-
-  const layout = findPayloadLayout(profile, layoutId);
-
-  if (!layout) {
-    throw new Error(
-      `profile ${profile.id} does not define payload layout ${layoutId}`,
-    );
-  }
-
-  assertNoErrors(validateWaveformWithProfile(waveform, profile));
-
-  if (waveform.storageModel === "ucPerTrackStateTable") {
-    return encodeUcStateTablePayload(id, waveform, profile, layout);
-  }
-
-  return encodeSsdSharedTimingPayload(id, waveform, profile, layout);
 };
