@@ -3,32 +3,20 @@ import { NextResponse } from "next/server";
 import {
   compileProjectInspectionResult,
   getProfile,
-  parseCArray,
   parseProjectJson,
   projectFromPayloads,
   ValidationError,
 } from "@hsepdmagic/core";
 import type {
   CompileProjectExportOptions,
-  PayloadKind,
   ProjectPayloadInput,
   ValidationDiagnostic,
 } from "@hsepdmagic/core";
 
 export const runtime = "nodejs";
 
-const payloadKinds = new Set<PayloadKind>([
-  "rawBytes",
-  "cArray",
-  "registerPayload",
-]);
-
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
-
-const hasDiagnosticErrors = (
-  diagnostics: readonly ValidationDiagnostic[],
-): boolean => diagnostics.some((diagnostic) => diagnostic.severity === "error");
 
 class CompileApiError extends Error {
   readonly diagnostic: ValidationDiagnostic;
@@ -45,12 +33,26 @@ class CompileApiError extends Error {
   }
 }
 
+const requiredString = (
+  record: Record<string, unknown>,
+  key: string,
+): string => {
+  const value = record[key];
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new CompileApiError(
+      "request.invalidString",
+      `${key} must be a non-empty string`,
+      key,
+    );
+  }
+  return value;
+};
+
 const optionalString = (
   record: Record<string, unknown>,
   key: string,
 ): string | undefined => {
   const value = record[key];
-
   if (value === undefined) {
     return undefined;
   }
@@ -61,87 +63,30 @@ const optionalString = (
       key,
     );
   }
-
   return value;
 };
 
-const optionalStringArray = (
-  record: Record<string, unknown>,
-  key: string,
-): readonly string[] | undefined => {
-  const value = record[key];
-
-  if (value === undefined) {
-    return undefined;
-  }
-  if (
-    !Array.isArray(value) ||
-    value.some((entry) => typeof entry !== "string")
-  ) {
-    throw new CompileApiError(
-      "request.invalidStringArray",
-      `${key} must be a string array`,
-      key,
-    );
-  }
-
-  return value;
-};
-
-const optionalPositiveInteger = (
+const optionalByte = (
   record: Record<string, unknown>,
   key: string,
 ): number | undefined => {
   const value = record[key];
-
   if (value === undefined) {
     return undefined;
   }
-  if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) {
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 0 ||
+    value > 0xff
+  ) {
     throw new CompileApiError(
-      "request.invalidPositiveInteger",
-      `${key} must be a positive integer`,
+      "request.invalidByte",
+      `${key} must be an integer from 0 to 255`,
       key,
     );
   }
-
   return value;
-};
-
-const payloadKind = (
-  record: Record<string, unknown>,
-): PayloadKind | undefined => {
-  const value = record.payloadKind;
-
-  if (value === undefined) {
-    return undefined;
-  }
-  if (payloadKinds.has(value as PayloadKind)) {
-    return value as PayloadKind;
-  }
-
-  throw new CompileApiError(
-    "request.unsupportedPayloadKind",
-    `payloadKind is not supported: ${String(value)}`,
-    "payloadKind",
-  );
-};
-
-const payloadBytes = (record: Record<string, unknown>): readonly number[] => {
-  if (typeof record.cArray === "string") {
-    return parseCArray(record.cArray);
-  }
-  if (
-    Array.isArray(record.bytes) &&
-    record.bytes.every((byte) => typeof byte === "number")
-  ) {
-    return record.bytes;
-  }
-
-  throw new CompileApiError(
-    "request.missingPayloadBytes",
-    "payload must include bytes or cArray",
-  );
 };
 
 const payloadInput = (value: unknown): ProjectPayloadInput => {
@@ -151,31 +96,55 @@ const payloadInput = (value: unknown): ProjectPayloadInput => {
       "payload must be an object",
     );
   }
-
-  const id = optionalString(value, "id");
+  const id = requiredString(value, "id");
+  const controllerModeId = requiredString(value, "controllerModeId");
+  const format = requiredString(value, "format");
   const layoutId = optionalString(value, "layoutId");
+  const commandByte = optionalByte(value, "commandByte");
   const waveformSetId = optionalString(value, "waveformSetId");
   const displayName = optionalString(value, "displayName");
-  const selectorContextId = optionalString(value, "selectorContextId");
-  if (!id) {
+  const provenance = optionalString(value, "provenance");
+  const common = {
+    id,
+    controllerModeId,
+    ...(layoutId ? { layoutId } : {}),
+    ...(commandByte !== undefined ? { commandByte } : {}),
+    ...(waveformSetId ? { waveformSetId } : {}),
+    ...(displayName ? { displayName } : {}),
+    ...(provenance ? { provenance } : {}),
+  };
+
+  if (format === "cArray") {
+    return {
+      ...common,
+      format,
+      source: requiredString(value, "source"),
+    };
+  }
+  if (format !== "binaryBlob" && format !== "registerPayload") {
     throw new CompileApiError(
-      "request.missingPayloadId",
-      "payload id is required",
-      "id",
+      "request.unsupportedArtifactFormat",
+      `unsupported artifact format: ${format}`,
+      "format",
     );
   }
-
-  const kind = payloadKind(value);
-
-  return {
-    id,
-    bytes: payloadBytes(value),
-    ...(kind !== undefined ? { payloadKind: kind } : {}),
-    ...(layoutId !== undefined ? { layoutId } : {}),
-    ...(waveformSetId !== undefined ? { waveformSetId } : {}),
-    ...(displayName !== undefined ? { displayName } : {}),
-    ...(selectorContextId !== undefined ? { selectorContextId } : {}),
-  };
+  if (
+    !Array.isArray(value.bytes) ||
+    value.bytes.some(
+      (byte) =>
+        typeof byte !== "number" ||
+        !Number.isInteger(byte) ||
+        byte < 0 ||
+        byte > 0xff,
+    )
+  ) {
+    throw new CompileApiError(
+      "request.invalidPayloadBytes",
+      "bytes must be an array of integers from 0 to 255",
+      "bytes",
+    );
+  }
+  return { ...common, format, bytes: value.bytes };
 };
 
 const compileOptions = (
@@ -188,44 +157,56 @@ const compileOptions = (
     throw new CompileApiError(
       "request.invalidOptions",
       "options must be an object",
+      "options",
     );
   }
-
   const waveformSetId = optionalString(value, "waveformSetId");
-  const layoutIds = optionalStringArray(value, "layoutIds");
   const artifactIdPrefix = optionalString(value, "artifactIdPrefix");
   const cIdentifierPrefix = optionalString(value, "cIdentifierPrefix");
-  const cColumns = optionalPositiveInteger(value, "cColumns");
-
+  const layoutIds = value.layoutIds;
+  if (
+    layoutIds !== undefined &&
+    (!Array.isArray(layoutIds) ||
+      layoutIds.some((entry) => typeof entry !== "string"))
+  ) {
+    throw new CompileApiError(
+      "request.invalidLayoutIds",
+      "layoutIds must be a string array",
+      "options.layoutIds",
+    );
+  }
+  const cColumns = value.cColumns;
+  if (
+    cColumns !== undefined &&
+    (typeof cColumns !== "number" ||
+      !Number.isInteger(cColumns) ||
+      cColumns <= 0)
+  ) {
+    throw new CompileApiError(
+      "request.invalidCColumns",
+      "cColumns must be a positive integer",
+      "options.cColumns",
+    );
+  }
   return {
-    ...(waveformSetId !== undefined ? { waveformSetId } : {}),
-    ...(layoutIds !== undefined ? { layoutIds } : {}),
-    ...(artifactIdPrefix !== undefined ? { artifactIdPrefix } : {}),
-    ...(cIdentifierPrefix !== undefined ? { cIdentifierPrefix } : {}),
-    ...(cColumns !== undefined ? { cColumns } : {}),
+    ...(waveformSetId ? { waveformSetId } : {}),
+    ...(layoutIds ? { layoutIds: layoutIds as string[] } : {}),
+    ...(artifactIdPrefix ? { artifactIdPrefix } : {}),
+    ...(cIdentifierPrefix ? { cIdentifierPrefix } : {}),
+    ...(typeof cColumns === "number" ? { cColumns } : {}),
   };
 };
 
 export const POST = async (request: Request) => {
   try {
     const body: unknown = await request.json();
-
     if (!isRecord(body)) {
       throw new CompileApiError(
         "request.invalidBody",
         "request body must be an object",
       );
     }
-
-    const profileId = optionalString(body, "profileId");
-    if (!profileId) {
-      throw new CompileApiError(
-        "request.missingProfileId",
-        "profileId is required",
-        "profileId",
-      );
-    }
-
+    const profileId = requiredString(body, "profileId");
     const profile = getProfile(profileId);
     if (!profile) {
       throw new CompileApiError(
@@ -234,8 +215,7 @@ export const POST = async (request: Request) => {
         "profileId",
       );
     }
-
-    const payloadInputs = Array.isArray(body.payloads)
+    const payloads = Array.isArray(body.payloads)
       ? body.payloads.map(payloadInput)
       : undefined;
     const project =
@@ -243,49 +223,36 @@ export const POST = async (request: Request) => {
         ? parseProjectJson(body.projectJson, profile)
         : body.project !== undefined
           ? parseProjectJson(JSON.stringify(body.project), profile)
-          : payloadInputs
-            ? projectFromPayloads(profile, payloadInputs)
+          : payloads
+            ? projectFromPayloads(profile, payloads)
             : undefined;
-
     if (!project) {
       throw new CompileApiError(
         "request.missingCompileInput",
         "request must include projectJson, project, or payloads",
       );
     }
-
-    const compileResult = compileProjectInspectionResult(
+    const result = compileProjectInspectionResult(
       project,
       profile,
       compileOptions(body.options),
     );
-    const diagnostics = compileResult.diagnostics;
-
-    if (hasDiagnosticErrors(diagnostics)) {
-      return NextResponse.json(
-        {
-          error: diagnostics[0]?.message ?? "compile failed",
-          profileId: profile.id,
-          project,
-          diagnostics,
-          imports: compileResult.imports,
-          timelines: compileResult.timelines,
-          selectorViews: compileResult.selectorViews,
-          exports: compileResult.exports,
-        },
-        { status: 400 },
-      );
-    }
-
-    return NextResponse.json({
-      profileId: profile.id,
-      project,
-      diagnostics,
-      imports: compileResult.imports,
-      timelines: compileResult.timelines,
-      selectorViews: compileResult.selectorViews,
-      exports: compileResult.exports,
-    });
+    const status = result.diagnostics.some(
+      (diagnostic) => diagnostic.severity === "error",
+    )
+      ? 400
+      : 200;
+    return NextResponse.json(
+      {
+        ...(status === 400
+          ? { error: result.diagnostics[0]?.message ?? "compile failed" }
+          : {}),
+        profileId,
+        project,
+        ...result,
+      },
+      { status },
+    );
   } catch (caught) {
     const diagnostics =
       caught instanceof ValidationError
@@ -300,7 +267,6 @@ export const POST = async (request: Request) => {
                   caught instanceof Error ? caught.message : "compile failed",
               },
             ];
-
     return NextResponse.json(
       {
         error: diagnostics[0]?.message ?? "compile failed",
