@@ -3,6 +3,7 @@ import {
   encodeRawPayload,
   encodeWaveformPayload,
   formatCArray,
+  parseCArray,
 } from "./codecs.js";
 import {
   inspectRawArtifactRoundTrip,
@@ -11,7 +12,9 @@ import {
 } from "./renderers.js";
 import {
   assertNoErrors,
+  findControllerMode,
   findPayloadLayout,
+  findPayloadLayoutByCommand,
   validateProjectWithProfile,
   ValidationError,
 } from "./validators.js";
@@ -21,10 +24,10 @@ import type {
   WaveformTimeline,
 } from "./renderers.js";
 import type {
+  ArtifactFormat,
   CodecTrace,
   ControllerProfile,
   EpdLutProject,
-  PayloadKind,
   PayloadLayout,
   RawArtifact,
   ValidationDiagnostic,
@@ -32,15 +35,25 @@ import type {
   WaveformSet,
 } from "./schema.js";
 
-export interface ProjectPayloadInput {
+interface ProjectPayloadBase {
   readonly id: string;
-  readonly bytes: Iterable<number>;
-  readonly payloadKind?: PayloadKind;
+  readonly controllerModeId: string;
   readonly layoutId?: string;
+  readonly commandByte?: number;
   readonly waveformSetId?: string;
   readonly displayName?: string;
-  readonly selectorContextId?: string;
+  readonly provenance?: string;
 }
+
+export type ProjectPayloadInput =
+  | (ProjectPayloadBase & {
+      readonly format: "cArray";
+      readonly source: string;
+    })
+  | (ProjectPayloadBase & {
+      readonly format: "binaryBlob" | "registerPayload";
+      readonly bytes: Iterable<number>;
+    });
 
 export interface CompileProjectOptions {
   readonly waveformSetId?: string;
@@ -61,8 +74,9 @@ export interface CompileProjectExportOptions extends CompileProjectOptions {
 export interface RawArtifactExport {
   readonly id: string;
   readonly profileId: string;
+  readonly controllerModeId: string;
+  readonly format: ArtifactFormat;
   readonly layoutId?: string;
-  readonly payloadKind: PayloadKind;
   readonly commandByte?: number;
   readonly bytes: readonly number[];
   readonly cIdentifier: string;
@@ -82,7 +96,10 @@ export interface CompileProjectExportsResult {
 export interface ProjectImportInspection {
   readonly id: string;
   readonly layoutId?: string;
+  readonly format: ArtifactFormat;
+  readonly commandByte?: number;
   readonly diagnostics: readonly ValidationDiagnostic[];
+  readonly bytes: readonly number[];
   readonly traces: readonly CodecTrace[];
   readonly roundTrip: {
     readonly waveformRoundTrip: boolean;
@@ -94,6 +111,7 @@ export interface ProjectImportInspection {
 
 export interface ProjectTimelineReport extends WaveformTimeline {
   readonly waveformSetId: string;
+  readonly controllerModeId: string;
 }
 
 export interface CompileProjectInspectionResult extends CompileProjectExportsResult {
@@ -114,7 +132,6 @@ const caughtDiagnostics = (
   if (caught instanceof ValidationError) {
     return caught.diagnostics;
   }
-
   return [
     {
       severity: "error",
@@ -124,29 +141,62 @@ const caughtDiagnostics = (
   ];
 };
 
-function assertProjectJsonShape(
-  value: unknown,
-): asserts value is EpdLutProject {
-  if (!isRecord(value)) {
-    throw new Error("project JSON must be an object");
-  }
+const bytesFromInput = (input: ProjectPayloadInput): readonly number[] =>
+  input.format === "cArray" ? parseCArray(input.source) : [...input.bytes];
 
-  if (
-    value.schemaVersion !== 1 ||
-    typeof value.profileId !== "string" ||
-    !Array.isArray(value.selectorContexts) ||
-    !Array.isArray(value.waveformSets) ||
-    !Array.isArray(value.rawArtifacts)
-  ) {
-    throw new Error("project JSON is missing required top-level fields");
-  }
-}
+const inputValidationError = (
+  code: string,
+  message: string,
+  path: string,
+): ValidationError =>
+  new ValidationError([{ severity: "error", code, message, path }]);
 
-const optionalWaveformFields = (waveform: WaveformIR): Partial<WaveformIR> => ({
-  ...(waveform.sharedTiming ? { sharedTiming: waveform.sharedTiming } : {}),
-  ...(waveform.globalFields ? { globalFields: waveform.globalFields } : {}),
-  ...(waveform.rawBindings ? { rawBindings: waveform.rawBindings } : {}),
-});
+const resolveInputLayout = (
+  profile: ControllerProfile,
+  input: ProjectPayloadInput,
+): PayloadLayout => {
+  const byId = input.layoutId
+    ? findPayloadLayout(profile, input.layoutId)
+    : undefined;
+  const byCommand =
+    input.commandByte !== undefined
+      ? findPayloadLayoutByCommand(profile, input.commandByte)
+      : undefined;
+  if (input.layoutId && !byId) {
+    throw inputValidationError(
+      "project.inputUnknownLayout",
+      `profile ${profile.id} does not define ${input.layoutId}`,
+      `payloads.${input.id}.layoutId`,
+    );
+  }
+  if (input.commandByte !== undefined && !byCommand) {
+    throw inputValidationError(
+      "project.inputUnknownCommand",
+      `profile ${profile.id} does not define command 0x${input.commandByte
+        .toString(16)
+        .padStart(2, "0")}`,
+      `payloads.${input.id}.commandByte`,
+    );
+  }
+  if (byId && byCommand && byId.id !== byCommand.id) {
+    throw inputValidationError(
+      "project.inputLayoutCommandMismatch",
+      `layout ${byId.id} does not match command 0x${input.commandByte
+        ?.toString(16)
+        .padStart(2, "0")}`,
+      `payloads.${input.id}.commandByte`,
+    );
+  }
+  const layout = byId ?? byCommand;
+  if (!layout) {
+    throw inputValidationError(
+      "project.inputMissingLayoutSelector",
+      `payload ${input.id} requires layoutId or commandByte`,
+      `payloads.${input.id}`,
+    );
+  }
+  return layout;
+};
 
 const mergeWaveforms = (
   id: string,
@@ -158,27 +208,85 @@ const mergeWaveforms = (
       `cannot merge ${left.storageModel} with ${right.storageModel}`,
     );
   }
-
-  const trackIds = new Set(left.tracks.map((track) => track.id));
+  const ids = new Set(left.tracks.map((track) => track.id));
   right.tracks.forEach((track) => {
-    if (trackIds.has(track.id)) {
+    if (ids.has(track.id)) {
       throw new Error(`duplicate waveform track ${track.id}`);
     }
   });
-
   return {
     id,
     storageModel: left.storageModel,
     tracks: [...left.tracks, ...right.tracks],
     levelPalettes: left.levelPalettes,
-    ...optionalWaveformFields({
-      ...left,
-      rawBindings: {
-        ...(left.rawBindings ?? {}),
-        ...(right.rawBindings ?? {}),
-      },
-    }),
+    ...(left.sharedTiming ? { sharedTiming: left.sharedTiming } : {}),
+    ...(left.globalFields ? { globalFields: left.globalFields } : {}),
+    rawBindings: {
+      ...(left.rawBindings ?? {}),
+      ...(right.rawBindings ?? {}),
+    },
   };
+};
+
+export const projectFromPayloads = (
+  profile: ControllerProfile,
+  inputs: readonly ProjectPayloadInput[],
+): EpdLutProject => {
+  if (inputs.length === 0) {
+    throw new Error("at least one payload is required");
+  }
+  const rawArtifacts: RawArtifact[] = [];
+  const waveformSets = new Map<string, WaveformSet>();
+
+  inputs.forEach((input) => {
+    const layout = resolveInputLayout(profile, input);
+    const decoded = decodeRawPayload(input.id, profile, bytesFromInput(input), {
+      format: input.format,
+      controllerModeId: input.controllerModeId,
+      layoutId: layout.id,
+      ...(input.commandByte !== undefined
+        ? { commandByte: input.commandByte }
+        : layout.commandByte !== undefined
+          ? { commandByte: layout.commandByte }
+          : {}),
+      ...(input.provenance ? { provenance: input.provenance } : {}),
+    });
+    assertNoErrors(decoded.diagnostics);
+    rawArtifacts.push(decoded.rawArtifact);
+    if (!decoded.waveform) {
+      throw new Error(`payload ${input.id} did not decode to a waveform`);
+    }
+
+    const setId = input.waveformSetId ?? `${input.controllerModeId}.set`;
+    const existing = waveformSets.get(setId);
+    if (existing && existing.controllerModeId !== input.controllerModeId) {
+      throw new Error(`waveform set ${setId} mixes controller modes`);
+    }
+    const waveform = {
+      ...decoded.waveform,
+      id: `${setId}.waveform`,
+    };
+    const nextWaveform = existing
+      ? mergeWaveforms(`${setId}.waveform`, existing.waveform, waveform)
+      : waveform;
+    waveformSets.set(setId, {
+      id: setId,
+      displayName: input.displayName ?? existing?.displayName ?? setId,
+      controllerModeId: input.controllerModeId,
+      storageModel: nextWaveform.storageModel,
+      waveform: nextWaveform,
+    });
+  });
+
+  const project: EpdLutProject = {
+    schemaVersion: 2,
+    profileId: profile.id,
+    selectorContexts: [],
+    waveformSets: [...waveformSets.values()],
+    rawArtifacts,
+  };
+  assertNoErrors(validateProjectWithProfile(project, profile));
+  return project;
 };
 
 const matchingLayouts = (
@@ -186,86 +294,59 @@ const matchingLayouts = (
   profile: ControllerProfile,
   layoutIds: readonly string[] | undefined,
 ): PayloadLayout[] => {
+  const mode = findControllerMode(profile, set.controllerModeId);
+  if (!mode) {
+    throw new Error(`unknown controller mode ${set.controllerModeId}`);
+  }
   const layouts =
     layoutIds?.map((layoutId) => {
       const layout = findPayloadLayout(profile, layoutId);
-
       if (!layout) {
-        throw new Error(
-          `profile ${profile.id} does not define payload layout ${layoutId}`,
-        );
+        throw new Error(`profile ${profile.id} does not define ${layoutId}`);
       }
-
       return layout;
-    }) ??
-    profile.payloadLayouts ??
-    [];
+    }) ?? profile.payloadLayouts;
   const trackIds = new Set(set.waveform.tracks.map((track) => track.id));
-
   return layouts.filter(
-    (layout) => !layout.trackId || trackIds.has(layout.trackId),
+    (layout) =>
+      !layout.trackId ||
+      (mode.activeTrackIds.includes(layout.trackId) &&
+        trackIds.has(layout.trackId)),
   );
 };
 
-const cIdentifierFromId = (id: string): string => {
-  const normalized = id.replace(/\W/g, "_").replace(/_+/g, "_");
-  const identifier = normalized.length > 0 ? normalized : "lut";
-
-  return /^[A-Za-z_]/.test(identifier) ? identifier : `lut_${identifier}`;
-};
-
-export const projectFromPayloads = (
+const baseArtifactForLayout = (
+  project: EpdLutProject,
+  set: WaveformSet,
   profile: ControllerProfile,
-  inputs: readonly ProjectPayloadInput[],
-): EpdLutProject => {
-  const rawArtifacts: RawArtifact[] = [];
-  const waveformSetsById = new Map<string, WaveformSet>();
-
-  inputs.forEach((input) => {
-    const decoded = decodeRawPayload(
-      input.id,
-      profile,
-      input.bytes,
-      input.payloadKind ?? "registerPayload",
-      input.layoutId,
-    );
-
-    assertNoErrors(decoded.diagnostics);
-    rawArtifacts.push(decoded.rawArtifact);
-
-    if (!decoded.waveform) {
-      return;
-    }
-
-    const setId = input.waveformSetId ?? `${input.id}.set`;
-    const waveform = { ...decoded.waveform, id: `${setId}.waveform` };
-    const existing = waveformSetsById.get(setId);
-    const nextWaveform = existing
-      ? mergeWaveforms(`${setId}.waveform`, existing.waveform, waveform)
-      : waveform;
-
-    waveformSetsById.set(setId, {
-      id: setId,
-      displayName: input.displayName ?? setId,
-      ...(input.selectorContextId
-        ? { selectorContextId: input.selectorContextId }
-        : {}),
-      storageModel: nextWaveform.storageModel,
-      waveform: nextWaveform,
-    });
-  });
-
-  const project: EpdLutProject = {
-    schemaVersion: 1,
-    profileId: profile.id,
-    selectorContexts: [],
-    waveformSets: [...waveformSetsById.values()],
-    rawArtifacts,
-  };
-
-  assertNoErrors(validateProjectWithProfile(project, profile));
-
-  return project;
+  layout: PayloadLayout,
+): RawArtifact | undefined => {
+  const bindings = set.waveform.rawBindings ?? {};
+  const artifactIds = layout.trackId
+    ? [bindings[layout.trackId]].filter(
+        (value): value is string => value !== undefined,
+      )
+    : [
+        ...new Set(
+          profile.trackDefinitions.flatMap((track) => {
+            const artifactId = bindings[track.id];
+            return artifactId ? [artifactId] : [];
+          }),
+        ),
+      ];
+  if (artifactIds.length === 0) {
+    return undefined;
+  }
+  if (artifactIds.length !== 1) {
+    throw new Error(`layout ${layout.id} maps to multiple base artifacts`);
+  }
+  const artifact = project.rawArtifacts.find(
+    (candidate) => candidate.id === artifactIds[0],
+  );
+  if (!artifact) {
+    throw new Error(`missing base artifact ${artifactIds[0]}`);
+  }
+  return artifact;
 };
 
 export const compileProjectArtifacts = (
@@ -274,32 +355,32 @@ export const compileProjectArtifacts = (
   options: CompileProjectOptions = {},
 ): RawArtifact[] => {
   assertNoErrors(validateProjectWithProfile(project, profile));
-
   const sets = options.waveformSetId
     ? project.waveformSets.filter((set) => set.id === options.waveformSetId)
     : project.waveformSets;
-
   if (options.waveformSetId && sets.length === 0) {
     throw new Error(
       `project does not contain waveform set ${options.waveformSetId}`,
     );
   }
-
   return sets.flatMap((set) => {
     const layouts = matchingLayouts(set, profile, options.layoutIds);
-
     if (layouts.length === 0) {
-      throw new Error(`waveform set ${set.id} has no matching payload layouts`);
+      throw new Error(`waveform set ${set.id} has no matching layouts`);
     }
-
-    return layouts.map((layout) =>
-      encodeWaveformPayload(
+    return layouts.map((layout) => {
+      const baseArtifact = baseArtifactForLayout(project, set, profile, layout);
+      return encodeWaveformPayload(
         `${options.artifactIdPrefix ?? set.id}.${layout.id}`,
         set.waveform,
         profile,
         layout.id,
-      ),
-    );
+        {
+          controllerModeId: set.controllerModeId,
+          ...(baseArtifact ? { baseArtifact } : {}),
+        },
+      );
+    });
   });
 };
 
@@ -309,11 +390,9 @@ export const compileProjectArtifactsResult = (
   options: CompileProjectOptions = {},
 ): CompileProjectArtifactsResult => {
   const diagnostics = validateProjectWithProfile(project, profile);
-
   if (hasErrors(diagnostics)) {
     return { artifacts: [], diagnostics };
   }
-
   try {
     return {
       artifacts: compileProjectArtifacts(project, profile, options),
@@ -327,24 +406,27 @@ export const compileProjectArtifactsResult = (
   }
 };
 
+const cIdentifierFromId = (id: string): string => {
+  const normalized = id.replace(/\W/g, "_").replace(/_+/g, "_");
+  const identifier = normalized.length > 0 ? normalized : "lut";
+  return /^[A-Za-z_]/.test(identifier) ? identifier : `lut_${identifier}`;
+};
+
 export const exportRawArtifact = (
   artifact: RawArtifact,
   profile: ControllerProfile,
   options: ExportRawArtifactOptions = {},
 ): RawArtifactExport => {
   const bytes = [...encodeRawPayload(artifact, profile)];
-  const layout = artifact.layoutId
-    ? findPayloadLayout(profile, artifact.layoutId)
-    : undefined;
   const cIdentifier = options.cIdentifier ?? cIdentifierFromId(artifact.id);
-
   return {
     id: artifact.id,
     profileId: artifact.profileId,
+    controllerModeId: artifact.controllerModeId,
+    format: artifact.format,
     ...(artifact.layoutId ? { layoutId: artifact.layoutId } : {}),
-    payloadKind: artifact.payloadKind,
-    ...(layout?.commandByte !== undefined
-      ? { commandByte: layout.commandByte }
+    ...(artifact.commandByte !== undefined
+      ? { commandByte: artifact.commandByte }
       : {}),
     bytes,
     cIdentifier,
@@ -372,11 +454,9 @@ export const compileProjectExportsResult = (
   options: CompileProjectExportOptions = {},
 ): CompileProjectExportsResult => {
   const result = compileProjectArtifactsResult(project, profile, options);
-
   if (hasErrors(result.diagnostics)) {
     return { exports: [], diagnostics: result.diagnostics };
   }
-
   try {
     return {
       exports: result.artifacts.map((artifact) =>
@@ -405,11 +485,15 @@ const inspectProjectImports = (
 ): readonly ProjectImportInspection[] =>
   project.rawArtifacts.map((artifact) => {
     const inspection = inspectRawArtifactRoundTrip(artifact, profile);
-
     return {
       id: artifact.id,
       ...(artifact.layoutId ? { layoutId: artifact.layoutId } : {}),
+      format: artifact.format,
+      ...(artifact.commandByte !== undefined
+        ? { commandByte: artifact.commandByte }
+        : {}),
       diagnostics: inspection.diagnostics,
+      bytes: inspection.bytes,
       traces: inspection.traces,
       roundTrip: {
         waveformRoundTrip: inspection.waveformRoundTrip,
@@ -422,19 +506,30 @@ const inspectProjectImports = (
 
 const renderProjectTimelines = (
   project: EpdLutProject,
+  profile: ControllerProfile,
 ): readonly ProjectTimelineReport[] =>
   project.waveformSets.map((set) => ({
     waveformSetId: set.id,
-    ...renderWaveformTimeline(set.waveform),
+    controllerModeId: set.controllerModeId,
+    ...renderWaveformTimeline(set.waveform, profile),
   }));
 
 const renderProjectSelectorViews = (
   project: EpdLutProject,
   profile: ControllerProfile,
-): readonly SelectorContextView[] =>
-  [...(profile.selectorContexts ?? []), ...project.selectorContexts].map(
-    renderSelectorContextView,
+): readonly SelectorContextView[] => {
+  const contextIds = new Set(
+    project.waveformSets.flatMap((set) => {
+      const mode = findControllerMode(profile, set.controllerModeId);
+      return mode ? [mode.selectorContextId] : [];
+    }),
   );
+  const contexts = [
+    ...profile.selectorContexts,
+    ...project.selectorContexts,
+  ].filter((context) => contextIds.has(context.id));
+  return contexts.map(renderSelectorContextView);
+};
 
 export const compileProjectInspectionResult = (
   project: EpdLutProject,
@@ -443,10 +538,9 @@ export const compileProjectInspectionResult = (
 ): CompileProjectInspectionResult => {
   const imports = inspectProjectImports(project, profile);
   const compileResult = compileProjectExportsResult(project, profile, options);
-
   return {
     imports,
-    timelines: renderProjectTimelines(project),
+    timelines: renderProjectTimelines(project, profile),
     selectorViews: renderProjectSelectorViews(project, profile),
     exports: compileResult.exports,
     diagnostics: [
@@ -463,7 +557,6 @@ export const formatProjectJson = (
   if (profile) {
     assertNoErrors(validateProjectWithProfile(project, profile));
   }
-
   return `${JSON.stringify(project, null, 2)}\n`;
 };
 
@@ -472,9 +565,16 @@ export const parseProjectJson = (
   profile: ControllerProfile,
 ): EpdLutProject => {
   const parsed: unknown = JSON.parse(source);
-
-  assertProjectJsonShape(parsed);
-  assertNoErrors(validateProjectWithProfile(parsed, profile));
-
-  return parsed;
+  if (!isRecord(parsed)) {
+    throw new ValidationError([
+      {
+        severity: "error",
+        code: "project.invalidProject",
+        message: "project JSON must be an object",
+      },
+    ]);
+  }
+  const project = parsed as unknown as EpdLutProject;
+  assertNoErrors(validateProjectWithProfile(project, profile));
+  return project;
 };
