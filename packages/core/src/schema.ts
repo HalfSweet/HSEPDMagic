@@ -19,17 +19,27 @@ export type LevelKind =
 export type EncodedSpecial =
   "none" | "skip" | "repeatOne" | "stop" | "reserved" | "profileDefined";
 
-export type RawArtifactKind =
-  "cArray" | "binaryBlob" | "registerPayload" | "otpDumpReadOnly";
+export type ArtifactFormat = "cArray" | "binaryBlob" | "registerPayload";
 
-export type PayloadKind = "rawBytes" | "cArray" | "registerPayload";
+export type PayloadKind = "registerLutPayload";
 
 export type DiagnosticSeverity = "error" | "warning";
 
 export interface EncodedNumber {
   readonly raw: number;
-  readonly semantic?: number;
+  readonly semantic: number;
   readonly special: EncodedSpecial;
+}
+
+export interface EncodedNumberRule {
+  readonly semanticOffset: number;
+  readonly zeroSpecial?: Exclude<EncodedSpecial, "none">;
+}
+
+export interface TimingEncoding {
+  readonly frames: EncodedNumberRule;
+  readonly repeat: EncodedNumberRule;
+  readonly stopWhenAllFramesZero?: boolean;
 }
 
 export interface LevelRef {
@@ -69,10 +79,10 @@ export interface TrackBinding {
 
 export interface SelectorContext {
   readonly id: string;
+  readonly displayName: string;
   readonly kind: SelectorContextKind;
   readonly inputs: readonly SelectorInput[];
   readonly bitOrder: readonly string[];
-  readonly transforms?: readonly string[];
   readonly classes: readonly SelectorClass[];
   readonly trackBindings: readonly TrackBinding[];
 }
@@ -93,7 +103,6 @@ export interface UcState {
   readonly levelSelection: readonly LevelRef[];
   readonly frames: readonly EncodedNumber[];
   readonly repeat: EncodedNumber;
-  readonly flags?: readonly string[];
 }
 
 export interface WaveformTrack {
@@ -124,7 +133,7 @@ export interface TemperatureTag {
 export interface WaveformSet {
   readonly id: string;
   readonly displayName: string;
-  readonly selectorContextId?: string;
+  readonly controllerModeId: string;
   readonly storageModel: StorageModel;
   readonly waveform: WaveformIR;
   readonly temperatureTag?: TemperatureTag;
@@ -139,10 +148,12 @@ export interface RawByteRange {
 
 export interface RawArtifact {
   readonly id: string;
-  readonly kind: RawArtifactKind;
+  readonly format: ArtifactFormat;
   readonly profileId: string;
+  readonly controllerModeId: string;
   readonly layoutId?: string;
   readonly payloadKind: PayloadKind;
+  readonly commandByte?: number;
   readonly bytes: readonly number[];
   readonly byteRanges?: readonly RawByteRange[];
   readonly checksum?: string;
@@ -151,7 +162,7 @@ export interface RawArtifact {
 }
 
 export interface EpdLutProject {
-  readonly schemaVersion: 1;
+  readonly schemaVersion: 2;
   readonly profileId: string;
   readonly selectorContexts: readonly SelectorContext[];
   readonly waveformSets: readonly WaveformSet[];
@@ -162,6 +173,7 @@ export interface EpdLutProject {
 export interface TrackDefinition {
   readonly id: string;
   readonly rawName: string;
+  readonly rawAliases?: readonly string[];
   readonly role: TrackRole;
   readonly paletteId: string;
 }
@@ -178,6 +190,20 @@ export interface PayloadLayout extends RawByteLayout {
   readonly payloadKind: PayloadKind;
   readonly commandByte?: number;
   readonly trackId?: string;
+  readonly encodedStateCount?: number;
+}
+
+export interface ControllerMode {
+  readonly id: string;
+  readonly displayName: string;
+  readonly selectorContextId: string;
+  readonly activeTrackIds: readonly string[];
+  readonly activeStateCountByTrack: Readonly<Record<string, number>>;
+}
+
+export interface SsdWaveformShape {
+  readonly groupCount: number;
+  readonly phasesPerGroup: number;
 }
 
 export interface ControllerProfile {
@@ -188,18 +214,22 @@ export interface ControllerProfile {
   readonly storageModels: readonly StorageModel[];
   readonly trackDefinitions: readonly TrackDefinition[];
   readonly levelPalettes: readonly LevelPalette[];
-  readonly timingEncoding?: Readonly<Record<string, string>>;
+  readonly timingEncoding: TimingEncoding;
+  readonly ssdWaveformShape?: SsdWaveformShape;
   readonly rawByteLayout?: RawByteLayout;
-  readonly payloadLayouts?: readonly PayloadLayout[];
+  readonly payloadLayouts: readonly PayloadLayout[];
   readonly payloadKinds: readonly PayloadKind[];
   readonly validationRules?: readonly string[];
-  readonly selectorContexts?: readonly SelectorContext[];
+  readonly selectorContexts: readonly SelectorContext[];
+  readonly controllerModes: readonly ControllerMode[];
+  readonly defaultModeId: string;
 }
 
 export interface CodecTrace {
   readonly path: string;
   readonly byteOffset: number;
   readonly bitRange?: readonly [start: number, end: number];
+  readonly kind?: "field" | "reserved" | "unknown" | "inactive";
 }
 
 export interface ValidationDiagnostic {
