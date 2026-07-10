@@ -9,7 +9,6 @@ import type {
   DiagnosticSeverity,
   EncodedNumber,
   LevelRef,
-  PayloadKind,
   RawArtifact,
   SelectorContext,
   StorageModel,
@@ -19,21 +18,32 @@ import type {
   WaveformIR,
 } from "./schema.js";
 
-export interface TimelineEntry {
+export interface TimelinePhase {
   readonly path: string;
   readonly phaseIndex: number;
-  readonly stateIndex?: number;
-  readonly groupIndex?: number;
   readonly level: LevelRef;
   readonly frames: EncodedNumber;
-  readonly repeat: EncodedNumber;
+  readonly offsetFrames: number;
+  readonly status: "active" | "skip";
+}
+
+export interface TimelineBlock {
+  readonly path: string;
+  readonly index: number;
+  readonly startFrame: number;
+  readonly cycleFrames: number;
+  readonly repeatCount: number;
+  readonly totalFrames: number;
+  readonly status: "active" | "stop";
+  readonly phases: readonly TimelinePhase[];
 }
 
 export interface TimelineTrack {
   readonly id: string;
   readonly rawName: string;
   readonly role: TrackRole;
-  readonly entries: readonly TimelineEntry[];
+  readonly totalFrames: number;
+  readonly blocks: readonly TimelineBlock[];
 }
 
 export interface WaveformTimeline {
@@ -52,10 +62,12 @@ export interface ByteDifference {
 export interface RawArtifactRoundTripInspection {
   readonly id: string;
   readonly layoutId?: string;
-  readonly payloadKind: PayloadKind;
+  readonly format: RawArtifact["format"];
+  readonly commandByte?: number;
   readonly waveformRoundTrip: boolean;
   readonly originalLength: number;
   readonly encodedLength: number;
+  readonly bytes: readonly number[];
   readonly traces: readonly CodecTrace[];
   readonly differences: readonly ByteDifference[];
   readonly diagnostics: readonly ValidationDiagnostic[];
@@ -91,6 +103,7 @@ export interface SelectorTransitionMatrix {
 
 export interface SelectorContextView {
   readonly id: string;
+  readonly displayName: string;
   readonly kind: SelectorContext["kind"];
   readonly bitOrder: readonly string[];
   readonly classes: readonly SelectorClassBindingView[];
@@ -100,26 +113,11 @@ export interface SelectorContextView {
 const hasErrors = (diagnostics: readonly ValidationDiagnostic[]): boolean =>
   diagnostics.some((diagnostic) => diagnostic.severity === "error");
 
-const errorDiagnostic = (message: string): ValidationDiagnostic => ({
+const roundTripError = (message: string): ValidationDiagnostic => ({
   severity: "error" satisfies DiagnosticSeverity,
   code: "roundTrip.failed",
   message,
 });
-
-const roundTripDifferenceDiagnostic = (
-  differences: readonly ByteDifference[],
-): ValidationDiagnostic => {
-  const firstDifference = differences[0];
-
-  return {
-    severity: "error" satisfies DiagnosticSeverity,
-    code: "roundTrip.byteMismatch",
-    message: `round-trip changed ${differences.length} byte${
-      differences.length === 1 ? "" : "s"
-    }`,
-    ...(firstDifference ? { path: `bytes.${firstDifference.byteOffset}` } : {}),
-  };
-};
 
 const tracesAtOffset = (
   traces: readonly CodecTrace[],
@@ -134,15 +132,12 @@ const diffBytes = (
 ): readonly ByteDifference[] => {
   const differences: ByteDifference[] = [];
   const length = Math.max(before.length, after.length);
-
   for (let byteOffset = 0; byteOffset < length; byteOffset += 1) {
     const beforeByte = before[byteOffset];
     const afterByte = after[byteOffset];
-
     if (beforeByte === afterByte) {
       continue;
     }
-
     differences.push({
       byteOffset,
       ...(beforeByte !== undefined ? { before: beforeByte } : {}),
@@ -150,24 +145,25 @@ const diffBytes = (
       traces: tracesAtOffset(traces, byteOffset),
     });
   }
-
   return differences;
 };
 
 const bindingFields = (
-  binding: TrackBinding | undefined,
+  bindingValue: TrackBinding | undefined,
 ):
   | Pick<
       SelectorClassBindingView,
       "trackId" | "rawTrackName" | "aliasOf" | "condition"
     >
   | undefined =>
-  binding
+  bindingValue
     ? {
-        trackId: binding.trackId,
-        rawTrackName: binding.rawTrackName,
-        ...(binding.aliasOf ? { aliasOf: binding.aliasOf } : {}),
-        ...(binding.condition ? { condition: binding.condition } : {}),
+        trackId: bindingValue.trackId,
+        rawTrackName: bindingValue.rawTrackName,
+        ...(bindingValue.aliasOf ? { aliasOf: bindingValue.aliasOf } : {}),
+        ...(bindingValue.condition
+          ? { condition: bindingValue.condition }
+          : {}),
       }
     : undefined;
 
@@ -178,69 +174,51 @@ const inputValuesForClass = (
   Object.fromEntries(
     context.bitOrder.flatMap((inputId, index) => {
       const bit = effectiveBits[index];
-
       return bit === undefined ? [] : [[inputId, bit]];
     }),
   );
 
-const transitionCellFromClass = (
-  classView: SelectorClassBindingView,
-  rowInputId: string,
-  columnInputId: string,
-): SelectorTransitionCell | undefined => {
-  const rowValue = classView.inputValues[rowInputId];
-  const columnValue = classView.inputValues[columnInputId];
-
-  if (rowValue === undefined || columnValue === undefined) {
-    return undefined;
-  }
-
-  return {
-    rowValue,
-    columnValue,
-    classId: classView.classId,
-    displayLabel: classView.displayLabel,
-    ...(classView.trackId ? { trackId: classView.trackId } : {}),
-    ...(classView.rawTrackName ? { rawTrackName: classView.rawTrackName } : {}),
-    ...(classView.aliasOf ? { aliasOf: classView.aliasOf } : {}),
-  };
-};
-
-const renderOldNewTransitionMatrix = (
+const renderTransitionMatrix = (
   context: SelectorContext,
   classes: readonly SelectorClassBindingView[],
 ): SelectorTransitionMatrix | undefined => {
   if (context.kind !== "oldNewTransition") {
     return undefined;
   }
-
   const rowInputId = context.inputs.find(
     (input) => input.logicalRole === "old",
   )?.id;
   const columnInputId = context.inputs.find(
     (input) => input.logicalRole === "new",
   )?.id;
-
   if (!rowInputId || !columnInputId) {
     return undefined;
   }
-
   return {
     rowInputId,
     columnInputId,
     rows: ([0, 1] as const).map((rowValue) =>
       ([0, 1] as const).flatMap((columnValue) => {
-        const cell = classes
-          .map((classView) =>
-            transitionCellFromClass(classView, rowInputId, columnInputId),
-          )
-          .find(
-            (candidate) =>
-              candidate?.rowValue === rowValue &&
-              candidate.columnValue === columnValue,
-          );
-
-        return cell ? [cell] : [];
+        const entry = classes.find(
+          (candidate) =>
+            candidate.inputValues[rowInputId] === rowValue &&
+            candidate.inputValues[columnInputId] === columnValue,
+        );
+        return entry
+          ? [
+              {
+                rowValue,
+                columnValue,
+                classId: entry.classId,
+                displayLabel: entry.displayLabel,
+                ...(entry.trackId ? { trackId: entry.trackId } : {}),
+                ...(entry.rawTrackName
+                  ? { rawTrackName: entry.rawTrackName }
+                  : {}),
+                ...(entry.aliasOf ? { aliasOf: entry.aliasOf } : {}),
+              },
+            ]
+          : [];
       }),
     ),
   };
@@ -249,27 +227,23 @@ const renderOldNewTransitionMatrix = (
 export const renderSelectorContextView = (
   context: SelectorContext,
 ): SelectorContextView => {
-  const bindingsByClassId = new Map(
-    context.trackBindings.map((binding) => [binding.classId, binding]),
+  const bindings = new Map(
+    context.trackBindings.map((entry) => [entry.classId, entry]),
   );
-  const classes = context.classes.map((selectorClass) => {
-    const binding = bindingFields(bindingsByClassId.get(selectorClass.id));
-
-    return {
-      classId: selectorClass.id,
-      displayLabel: selectorClass.displayLabel,
-      ...(selectorClass.semanticTag
-        ? { semanticTag: selectorClass.semanticTag }
-        : {}),
-      effectiveBits: selectorClass.effectiveBits,
-      inputValues: inputValuesForClass(context, selectorClass.effectiveBits),
-      ...(binding ?? {}),
-    };
-  });
-  const transitionMatrix = renderOldNewTransitionMatrix(context, classes);
-
+  const classes = context.classes.map((selectorClass) => ({
+    classId: selectorClass.id,
+    displayLabel: selectorClass.displayLabel,
+    ...(selectorClass.semanticTag
+      ? { semanticTag: selectorClass.semanticTag }
+      : {}),
+    effectiveBits: selectorClass.effectiveBits,
+    inputValues: inputValuesForClass(context, selectorClass.effectiveBits),
+    ...(bindingFields(bindings.get(selectorClass.id)) ?? {}),
+  }));
+  const transitionMatrix = renderTransitionMatrix(context, classes);
   return {
     id: context.id,
+    displayName: context.displayName,
     kind: context.kind,
     bitOrder: context.bitOrder,
     classes,
@@ -277,91 +251,152 @@ export const renderSelectorContextView = (
   };
 };
 
-const renderUcTimelineTrack = (
-  track: WaveformIR["tracks"][number],
-): TimelineTrack => ({
-  id: track.id,
-  rawName: track.rawName,
-  role: track.role,
-  entries: (track.states ?? []).flatMap((state) =>
-    state.levelSelection.flatMap((level, phaseIndex) => {
-      const frames = state.frames[phaseIndex];
-
-      return frames
-        ? [
-            {
-              path: `tracks.${track.id}.states.${state.index}.phases.${phaseIndex}`,
-              stateIndex: state.index,
-              phaseIndex,
-              level,
-              frames,
-              repeat: state.repeat,
-            },
-          ]
-        : [];
-    }),
-  ),
-});
-
-const renderSsdTimelineTrack = (
+const renderSsdTrack = (
   track: WaveformIR["tracks"][number],
   waveform: WaveformIR,
-): TimelineTrack => ({
-  id: track.id,
-  rawName: track.rawName,
-  role: track.role,
-  entries: (waveform.sharedTiming ?? []).flatMap((group, groupPosition) =>
-    group.phases.flatMap((phase, phaseIndex) => {
+): TimelineTrack => {
+  let startFrame = 0;
+  const blocks = (waveform.sharedTiming ?? []).map((group, groupPosition) => {
+    let offsetFrames = 0;
+    const phases = group.phases.flatMap((phase, phaseIndex) => {
       const level =
         track.phaseLevels?.[groupPosition * group.phases.length + phaseIndex];
+      if (!level) {
+        return [];
+      }
+      const entry: TimelinePhase = {
+        path: `tracks.${track.id}.groups.${group.index}.phases.${phaseIndex}`,
+        phaseIndex,
+        level,
+        frames: phase.frames,
+        offsetFrames,
+        status: phase.frames.special === "skip" ? "skip" : "active",
+      };
+      offsetFrames += phase.frames.semantic;
+      return [entry];
+    });
+    const cycleFrames = offsetFrames;
+    const repeatCount = group.repeat.semantic;
+    const totalFrames = cycleFrames * repeatCount;
+    const block: TimelineBlock = {
+      path: `tracks.${track.id}.groups.${group.index}`,
+      index: group.index,
+      startFrame,
+      cycleFrames,
+      repeatCount,
+      totalFrames,
+      status: "active",
+      phases,
+    };
+    startFrame += totalFrames;
+    return block;
+  });
+  return {
+    id: track.id,
+    rawName: track.rawName,
+    role: track.role,
+    totalFrames: startFrame,
+    blocks,
+  };
+};
 
-      return level
-        ? [
-            {
-              path: `tracks.${track.id}.sharedTiming.${group.index}.phases.${phaseIndex}`,
-              groupIndex: group.index,
-              phaseIndex,
-              level,
-              frames: phase.frames,
-              repeat: group.repeat,
-            },
-          ]
-        : [];
-    }),
-  ),
-});
+const renderUcTrack = (
+  track: WaveformIR["tracks"][number],
+  stopWhenAllFramesZero: boolean,
+): TimelineTrack => {
+  let startFrame = 0;
+  const blocks: TimelineBlock[] = [];
+  for (const state of track.states ?? []) {
+    const allFramesZero = state.frames.every((frame) => frame.semantic === 0);
+    const isStop =
+      state.repeat.special === "stop" ||
+      (stopWhenAllFramesZero && allFramesZero);
+    let offsetFrames = 0;
+    const phases = state.levelSelection.flatMap((level, phaseIndex) => {
+      const frames = state.frames[phaseIndex];
+      if (!frames) {
+        return [];
+      }
+      const entry: TimelinePhase = {
+        path: `tracks.${track.id}.states.${state.index}.phases.${phaseIndex}`,
+        phaseIndex,
+        level,
+        frames,
+        offsetFrames,
+        status: frames.semantic === 0 ? "skip" : "active",
+      };
+      offsetFrames += frames.semantic;
+      return [entry];
+    });
+    const cycleFrames = offsetFrames;
+    const repeatCount = isStop ? 0 : state.repeat.semantic;
+    const totalFrames = cycleFrames * repeatCount;
+    blocks.push({
+      path: `tracks.${track.id}.states.${state.index}`,
+      index: state.index,
+      startFrame,
+      cycleFrames,
+      repeatCount,
+      totalFrames,
+      status: isStop ? "stop" : "active",
+      phases,
+    });
+    if (isStop) {
+      break;
+    }
+    startFrame += totalFrames;
+  }
+  return {
+    id: track.id,
+    rawName: track.rawName,
+    role: track.role,
+    totalFrames: startFrame,
+    blocks,
+  };
+};
 
 export const renderWaveformTimeline = (
   waveform: WaveformIR,
+  profile?: ControllerProfile,
 ): WaveformTimeline => ({
   waveformId: waveform.id,
   storageModel: waveform.storageModel,
   tracks:
-    waveform.storageModel === "ucPerTrackStateTable"
-      ? waveform.tracks.map(renderUcTimelineTrack)
-      : waveform.tracks.map((track) => renderSsdTimelineTrack(track, waveform)),
+    waveform.storageModel === "ssdSharedTiming"
+      ? waveform.tracks.map((track) => renderSsdTrack(track, waveform))
+      : waveform.tracks.map((track) =>
+          renderUcTrack(
+            track,
+            profile?.timingEncoding.stopWhenAllFramesZero ?? true,
+          ),
+        ),
 });
 
 export const inspectRawArtifactRoundTrip = (
   artifact: RawArtifact,
   profile: ControllerProfile,
 ): RawArtifactRoundTripInspection => {
-  const decoded = decodeRawPayload(
-    artifact.id,
-    profile,
-    artifact.bytes,
-    artifact.payloadKind,
-    artifact.layoutId,
-  );
+  const decoded = decodeRawPayload(artifact.id, profile, artifact.bytes, {
+    format: artifact.format,
+    controllerModeId: artifact.controllerModeId,
+    ...(artifact.layoutId ? { layoutId: artifact.layoutId } : {}),
+    ...(artifact.commandByte !== undefined
+      ? { commandByte: artifact.commandByte }
+      : {}),
+    ...(artifact.provenance ? { provenance: artifact.provenance } : {}),
+  });
   const original = decoded.rawArtifact.bytes;
   const base = {
     id: artifact.id,
     ...(artifact.layoutId ? { layoutId: artifact.layoutId } : {}),
-    payloadKind: artifact.payloadKind,
+    format: artifact.format,
+    ...(artifact.commandByte !== undefined
+      ? { commandByte: artifact.commandByte }
+      : {}),
     originalLength: original.length,
+    bytes: original,
     traces: decoded.traces,
   };
-
   if (hasErrors(decoded.diagnostics)) {
     return {
       ...base,
@@ -371,7 +406,6 @@ export const inspectRawArtifactRoundTrip = (
       diagnostics: decoded.diagnostics,
     };
   }
-
   try {
     const encoded =
       decoded.waveform && artifact.layoutId
@@ -380,19 +414,30 @@ export const inspectRawArtifactRoundTrip = (
             decoded.waveform,
             profile,
             artifact.layoutId,
+            {
+              controllerModeId: artifact.controllerModeId,
+              baseArtifact: decoded.rawArtifact,
+            },
           ).bytes
         : [...encodeRawPayload(decoded.rawArtifact, profile)];
     const differences = diffBytes(original, encoded, decoded.traces);
-
     return {
       ...base,
       waveformRoundTrip: Boolean(decoded.waveform && artifact.layoutId),
       encodedLength: encoded.length,
       differences,
       diagnostics:
-        differences.length > 0
-          ? [...decoded.diagnostics, roundTripDifferenceDiagnostic(differences)]
-          : decoded.diagnostics,
+        differences.length === 0
+          ? decoded.diagnostics
+          : [
+              ...decoded.diagnostics,
+              {
+                severity: "error" as const,
+                code: "roundTrip.byteMismatch",
+                message: `round-trip changed ${differences.length} bytes`,
+                path: `bytes.${differences[0]?.byteOffset ?? 0}`,
+              },
+            ],
     };
   } catch (caught) {
     return {
@@ -402,7 +447,7 @@ export const inspectRawArtifactRoundTrip = (
       differences: [],
       diagnostics: [
         ...decoded.diagnostics,
-        errorDiagnostic(
+        roundTripError(
           caught instanceof Error ? caught.message : "round trip failed",
         ),
       ],
