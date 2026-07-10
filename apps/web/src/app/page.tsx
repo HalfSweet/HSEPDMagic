@@ -17,10 +17,7 @@ import {
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-import {
-  CompileWorkspace,
-  type CompileProfileOption,
-} from "./compile-workspace";
+import { CompileWorkspace } from "./compile-workspace";
 
 const pipeline = [
   "Selector Context",
@@ -40,30 +37,6 @@ const profileReports = builtInProfiles.map((profile) => {
     selectorDiagnostics,
   };
 });
-
-const compileProfiles: CompileProfileOption[] = builtInProfiles.map(
-  (profile) => {
-    const selectorContext = profile.selectorContexts?.[0];
-
-    return {
-      id: profile.id,
-      vendor: profile.vendor,
-      family: profile.family,
-      ...(selectorContext ? { selectorContextId: selectorContext.id } : {}),
-      layouts:
-        profile.payloadLayouts?.map((layout) => ({
-          id: layout.id,
-          displayName: layout.displayName,
-          ...(layout.commandByte !== undefined
-            ? { commandByte: layout.commandByte }
-            : {}),
-          ...(layout.payloadLength !== undefined
-            ? { payloadLength: layout.payloadLength }
-            : {}),
-        })) ?? [],
-    };
-  },
-);
 
 export default function Home() {
   return (
@@ -121,7 +94,7 @@ export default function Home() {
           </ol>
         </section>
 
-        <CompileWorkspace profiles={compileProfiles} />
+        <CompileWorkspace profiles={builtInProfiles} />
 
         <section className="grid gap-4 lg:grid-cols-2">
           {profileReports.map(

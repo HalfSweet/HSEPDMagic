@@ -2,159 +2,64 @@
 
 import {
   AlertTriangle,
+  Braces,
   CheckCircle2,
   Download,
   FileCode2,
+  Gauge,
   Play,
   RefreshCcw,
   Table2,
   Upload,
+  Waves,
 } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 
+import type {
+  CompileProjectInspectionResult,
+  ControllerMode,
+  ControllerProfile,
+  EpdLutProject,
+  PayloadLayout,
+  ProjectImportInspection,
+  ProjectTimelineReport,
+  RawArtifactExport,
+  SelectorContextView,
+  ValidationDiagnostic,
+} from "@hsepdmagic/core";
+
 import { Button } from "@/components/ui/button";
 
-export interface CompileLayoutOption {
-  readonly id: string;
-  readonly displayName: string;
-  readonly commandByte?: number;
-  readonly payloadLength?: number;
-}
-
-export interface CompileProfileOption {
-  readonly id: string;
-  readonly vendor: string;
-  readonly family: string;
-  readonly selectorContextId?: string;
-  readonly layouts: readonly CompileLayoutOption[];
-}
-
-interface CompileArtifactExport {
-  readonly id: string;
-  readonly profileId: string;
-  readonly layoutId?: string;
-  readonly payloadKind: string;
-  readonly commandByte?: number;
-  readonly bytes: readonly number[];
-  readonly cIdentifier: string;
-  readonly cArray: string;
-}
-
-type CompileProjectDocument = Record<string, unknown>;
-
-interface LoadedPayloadFile {
-  readonly content: string;
-  readonly profileId?: string;
-  readonly layoutId?: string;
-}
-
-interface CompileDiagnostic {
-  readonly severity: string;
-  readonly code: string;
-  readonly message: string;
-  readonly path?: string;
-}
-
-interface CompileTrace {
-  readonly path: string;
-  readonly byteOffset: number;
-  readonly bitRange?: readonly [number, number];
-}
-
-interface CompileByteDifference {
-  readonly byteOffset: number;
-  readonly before?: number;
-  readonly after?: number;
-  readonly traces: readonly CompileTrace[];
-}
-
-interface CompileRoundTrip {
-  readonly waveformRoundTrip: boolean;
-  readonly originalLength: number;
-  readonly encodedLength: number;
-  readonly differences: readonly CompileByteDifference[];
-}
-
-interface CompileImportReport {
-  readonly id: string;
-  readonly layoutId?: string;
-  readonly traces: readonly CompileTrace[];
-  readonly roundTrip: CompileRoundTrip;
-}
-
-interface CompileLevelRef {
-  readonly rawCode: number;
-  readonly displayName: string;
-  readonly kind: string;
-}
-
-interface CompileEncodedNumber {
-  readonly raw: number;
-  readonly semantic?: number;
-  readonly special: string;
-}
-
-interface CompileTimelineEntry {
-  readonly path: string;
-  readonly phaseIndex: number;
-  readonly stateIndex?: number;
-  readonly groupIndex?: number;
-  readonly level: CompileLevelRef;
-  readonly frames: CompileEncodedNumber;
-  readonly repeat: CompileEncodedNumber;
-}
-
-interface CompileTimelineTrack {
-  readonly id: string;
-  readonly rawName: string;
-  readonly role: string;
-  readonly entries: readonly CompileTimelineEntry[];
-}
-
-interface CompileTimelineReport {
-  readonly waveformSetId: string;
-  readonly waveformId: string;
-  readonly storageModel: string;
-  readonly tracks: readonly CompileTimelineTrack[];
-}
-
-interface CompileSelectorClass {
-  readonly classId: string;
-  readonly displayLabel: string;
-  readonly semanticTag?: string;
-  readonly effectiveBits: readonly number[];
-  readonly inputValues: Readonly<Record<string, number>>;
-  readonly trackId?: string;
-  readonly rawTrackName?: string;
-  readonly aliasOf?: string;
-}
-
-interface CompileSelectorCell {
-  readonly rowValue: number;
-  readonly columnValue: number;
-  readonly classId: string;
-  readonly displayLabel: string;
-  readonly trackId?: string;
-  readonly rawTrackName?: string;
-}
-
-interface CompileSelectorMatrix {
-  readonly rowInputId: string;
-  readonly columnInputId: string;
-  readonly rows: readonly (readonly CompileSelectorCell[])[];
-}
-
-interface CompileSelectorView {
-  readonly id: string;
-  readonly kind: string;
-  readonly bitOrder: readonly string[];
-  readonly classes: readonly CompileSelectorClass[];
-  readonly transitionMatrix?: CompileSelectorMatrix;
-}
+import { WaveformEditor } from "./waveform-editor";
 
 interface CompileWorkspaceProps {
-  readonly profiles: readonly CompileProfileOption[];
+  readonly profiles: readonly [ControllerProfile, ...ControllerProfile[]];
 }
+
+type PayloadDraft =
+  | {
+      readonly format: "cArray";
+      readonly source: string;
+      readonly provenance?: string;
+    }
+  | {
+      readonly format: "binaryBlob" | "registerPayload";
+      readonly bytes: readonly number[];
+      readonly provenance?: string;
+    };
+
+interface CompileResponse extends CompileProjectInspectionResult {
+  readonly project?: EpdLutProject;
+  readonly error?: string;
+}
+
+const emptyResult: CompileProjectInspectionResult = {
+  imports: [],
+  timelines: [],
+  selectorViews: [],
+  exports: [],
+  diagnostics: [],
+};
 
 const byteLiteral = (byte: number): string =>
   `0x${byte.toString(16).padStart(2, "0")}`;
@@ -165,7 +70,6 @@ const cArrayFromBytes = (
   columns = 12,
 ): string => {
   const rows: string[] = [];
-
   for (let offset = 0; offset < bytes.length; offset += columns) {
     rows.push(
       bytes
@@ -174,35 +78,22 @@ const cArrayFromBytes = (
         .join(", "),
     );
   }
-
-  return `const unsigned char ${name}[${bytes.length}] = {\n${rows
+  return `static const unsigned char ${name}[${bytes.length}] = {\n${rows
     .map((row) => `  ${row}`)
-    .join(",\n")}\n};`;
+    .join(",\n")}\n};\n`;
 };
 
 const sampleBytes = (
-  profileId: string,
-  layout: CompileLayoutOption | undefined,
+  profile: ControllerProfile,
+  layout: PayloadLayout,
+  mode: ControllerMode,
 ): readonly number[] => {
-  const length = layout?.payloadLength ?? 0;
-
-  if (profileId === "uc8179" && length % 6 === 0) {
-    return Array.from({ length: length / 6 }, (_, state) => [
-      0b00011011,
-      (state + 1) & 0xff,
-      (state + 2) & 0xff,
-      (state + 3) & 0xff,
-      (state + 4) & 0xff,
-      (state + 5) & 0xff,
-    ]).flat();
-  }
-
-  if (profileId === "ssd1677" && length === 105) {
+  const length = layout.payloadLength ?? 0;
+  if (profile.storageModels.includes("ssdSharedTiming") && length === 105) {
     const bytes = Array(105).fill(0) as number[];
-
-    for (let lut = 0; lut < 5; lut += 1) {
+    for (let track = 0; track < 5; track += 1) {
       for (let group = 0; group < 10; group += 1) {
-        bytes[lut * 10 + group] = 0b00011011;
+        bytes[track * 10 + group] = 0b00011011;
       }
     }
     for (let group = 0; group < 10; group += 1) {
@@ -211,30 +102,65 @@ const sampleBytes = (
       bytes[offset + 1] = group + 2;
       bytes[offset + 2] = group + 3;
       bytes[offset + 3] = group + 4;
-      bytes[offset + 4] = group + 5;
+      bytes[offset + 4] = group;
     }
-    for (let index = 0; index < 5; index += 1) {
-      bytes[100 + index] = index + 1;
-    }
-
     return bytes;
   }
-
+  if (layout.trackId && layout.encodedStateCount) {
+    const active = mode.activeStateCountByTrack[layout.trackId] ?? 0;
+    return Array.from({ length: layout.encodedStateCount }, (_, state) =>
+      state < active
+        ? [0b00011011, state + 1, state + 2, state + 3, state + 4, 1]
+        : [0, 0, 0, 0, 0, 0],
+    ).flat();
+  }
   return Array(length).fill(0) as number[];
 };
 
-const samplePayload = (
-  profile: CompileProfileOption,
-  layout: CompileLayoutOption | undefined,
-): string => cArrayFromBytes("input_lut", sampleBytes(profile.id, layout), 12);
+const modeFor = (profile: ControllerProfile, modeId: string): ControllerMode =>
+  profile.controllerModes.find((mode) => mode.id === modeId) ??
+  profile.controllerModes[0] ??
+  (() => {
+    throw new Error(`profile ${profile.id} has no controller modes`);
+  })();
 
-const formatJson = (value: unknown): string =>
-  `${JSON.stringify(value, null, 2)}\n`;
+const activeLayouts = (
+  profile: ControllerProfile,
+  mode: ControllerMode,
+): readonly PayloadLayout[] =>
+  profile.payloadLayouts.filter(
+    (layout) => !layout.trackId || mode.activeTrackIds.includes(layout.trackId),
+  );
+
+const initialDrafts = (
+  profile: ControllerProfile,
+  mode: ControllerMode,
+): Readonly<Record<string, PayloadDraft>> =>
+  Object.fromEntries(
+    activeLayouts(profile, mode).map((layout) => [
+      layout.id,
+      {
+        format: "cArray" as const,
+        source: cArrayFromBytes(
+          "input_lut",
+          sampleBytes(profile, layout, mode),
+        ),
+      },
+    ]),
+  );
+
+const draftText = (draft: PayloadDraft | undefined): string => {
+  if (!draft) {
+    return "";
+  }
+  return draft.format === "cArray"
+    ? draft.source
+    : cArrayFromBytes("input_lut", draft.bytes);
+};
 
 const downloadBlob = (filename: string, blob: Blob) => {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
-
   link.href = url;
   link.download = filename;
   document.body.append(link);
@@ -244,1460 +170,119 @@ const downloadBlob = (filename: string, blob: Blob) => {
 };
 
 const downloadText = (filename: string, content: string, type: string) => {
-  if (content.length === 0) {
-    return;
+  if (content.length > 0) {
+    downloadBlob(filename, new Blob([content], { type }));
   }
-
-  downloadBlob(filename, new Blob([content], { type }));
 };
 
 const downloadBytes = (filename: string, bytes: readonly number[]) => {
   if (bytes.length === 0) {
     return;
   }
-
-  const data = Uint8Array.from(bytes);
-
+  const value = Uint8Array.from(bytes);
   downloadBlob(
     filename,
-    new Blob(
-      [data.buffer.slice(data.byteOffset, data.byteOffset + data.length)],
-      {
-        type: "application/octet-stream",
-      },
-    ),
+    new Blob([value.buffer.slice(0)], { type: "application/octet-stream" }),
   );
 };
 
-const artifactJson = (artifact: CompileArtifactExport): string =>
-  formatJson({
-    id: artifact.id,
-    profileId: artifact.profileId,
-    ...(artifact.layoutId ? { layoutId: artifact.layoutId } : {}),
-    payloadKind: artifact.payloadKind,
-    ...(artifact.commandByte !== undefined
-      ? { commandByte: artifact.commandByte }
-      : {}),
-    bytes: artifact.bytes,
-  });
+export const artifactJson = (artifact: RawArtifactExport): string =>
+  `${JSON.stringify(
+    {
+      schemaVersion: 2,
+      id: artifact.id,
+      profileId: artifact.profileId,
+      controllerModeId: artifact.controllerModeId,
+      format: "registerPayload",
+      payloadKind: "registerLutPayload",
+      ...(artifact.layoutId ? { layoutId: artifact.layoutId } : {}),
+      ...(artifact.commandByte !== undefined
+        ? { commandByte: artifact.commandByte }
+        : {}),
+      bytes: artifact.bytes,
+    },
+    null,
+    2,
+  )}\n`;
 
-const artifactCHeader = (artifact: CompileArtifactExport): string => {
-  const lines = [
-    `/* ${artifact.profileId}${artifact.layoutId ? ` ${artifact.layoutId}` : ""} */`,
-    ...(artifact.commandByte !== undefined
-      ? [
-          `#define ${artifact.cIdentifier.toUpperCase()}_COMMAND ${byteLiteral(
-            artifact.commandByte,
-          )}`,
-          "",
-        ]
-      : []),
-    artifact.cArray,
-  ];
-
-  return `${lines.join("\n")}\n`;
+export const artifactCHeader = (artifact: RawArtifactExport): string => {
+  const guard = `${artifact.cIdentifier.toUpperCase()}_H`.replace(/\W/g, "_");
+  const command =
+    artifact.commandByte === undefined
+      ? ""
+      : `#define ${artifact.cIdentifier.toUpperCase()}_COMMAND ${byteLiteral(
+          artifact.commandByte,
+        )}\n\n`;
+  return `#ifndef ${guard}\n#define ${guard}\n\n${command}${artifact.cArray}\n#endif /* ${guard} */\n`;
 };
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-const optionalString = (
-  record: Record<string, unknown>,
-  key: string,
-): string | undefined => {
-  const value = record[key];
-
-  if (value === undefined) {
-    return undefined;
+export const resolveRegisterArtifactLayout = (
+  profile: ControllerProfile,
+  artifact: Readonly<Record<string, unknown>>,
+): PayloadLayout => {
+  const layoutId = artifact.layoutId;
+  const commandByte = artifact.commandByte;
+  if (layoutId !== undefined && typeof layoutId !== "string") {
+    throw new Error("register artifact layoutId must be a string");
   }
-
-  return typeof value === "string" ? value : undefined;
-};
-
-const optionalNumber = (
-  record: Record<string, unknown>,
-  key: string,
-): number | undefined => {
-  const value = record[key];
-
-  if (value === undefined) {
-    return undefined;
-  }
-
-  return typeof value === "number" ? value : undefined;
-};
-
-const optionalBoolean = (
-  record: Record<string, unknown>,
-  key: string,
-): boolean | undefined => {
-  const value = record[key];
-
-  if (value === undefined) {
-    return undefined;
-  }
-
-  return typeof value === "boolean" ? value : undefined;
-};
-
-const bitRangeFromUnknown = (
-  value: unknown,
-): readonly [number, number] | undefined => {
   if (
-    Array.isArray(value) &&
-    value.length === 2 &&
-    value.every((entry) => typeof entry === "number")
+    commandByte !== undefined &&
+    (typeof commandByte !== "number" ||
+      !Number.isInteger(commandByte) ||
+      commandByte < 0 ||
+      commandByte > 0xff)
   ) {
-    return [value[0], value[1]];
+    throw new Error("register artifact commandByte must be a byte");
   }
-
-  return undefined;
+  const byId =
+    typeof layoutId === "string"
+      ? profile.payloadLayouts.find((candidate) => candidate.id === layoutId)
+      : undefined;
+  const byCommand =
+    typeof commandByte === "number"
+      ? profile.payloadLayouts.find(
+          (candidate) => candidate.commandByte === commandByte,
+        )
+      : undefined;
+  if (layoutId !== undefined && !byId) {
+    throw new Error(`unknown register artifact layout: ${layoutId}`);
+  }
+  if (commandByte !== undefined && !byCommand) {
+    throw new Error(
+      `unknown register command: ${byteLiteral(commandByte as number)}`,
+    );
+  }
+  if (byId && byCommand && byId.id !== byCommand.id) {
+    throw new Error(
+      `register artifact layout ${byId.id} conflicts with command ${byteLiteral(
+        commandByte as number,
+      )}`,
+    );
+  }
+  const layout = byId ?? byCommand;
+  if (!layout) {
+    throw new Error("register artifact requires layoutId or commandByte");
+  }
+  return layout;
 };
 
-const compileTraceFromUnknown = (value: unknown): CompileTrace => {
-  if (!isRecord(value)) {
-    throw new Error("compile trace must be an object");
-  }
-
-  const path = optionalString(value, "path");
-  const byteOffset = optionalNumber(value, "byteOffset");
-  const bitRange = bitRangeFromUnknown(value.bitRange);
-
-  if (!path || byteOffset === undefined) {
-    throw new Error("compile trace is missing required fields");
-  }
-
-  return {
-    path,
-    byteOffset,
-    ...(bitRange ? { bitRange } : {}),
-  };
-};
-
-const compileRoundTripFromUnknown = (value: unknown): CompileRoundTrip => {
-  if (!isRecord(value)) {
-    throw new Error("round-trip report must be an object");
-  }
-
-  const waveformRoundTrip = optionalBoolean(value, "waveformRoundTrip");
-  const originalLength = optionalNumber(value, "originalLength");
-  const encodedLength = optionalNumber(value, "encodedLength");
-  const differences = value.differences;
-
-  if (
-    waveformRoundTrip === undefined ||
-    originalLength === undefined ||
-    encodedLength === undefined ||
-    !Array.isArray(differences)
-  ) {
-    throw new Error("round-trip report is missing required fields");
-  }
-
-  return {
-    waveformRoundTrip,
-    originalLength,
-    encodedLength,
-    differences: differences as readonly CompileByteDifference[],
-  };
-};
-
-const compileImportFromUnknown = (value: unknown): CompileImportReport => {
-  if (!isRecord(value)) {
-    throw new Error("compile import must be an object");
-  }
-
-  const id = optionalString(value, "id");
-  const traces = value.traces;
-
-  if (!id || !Array.isArray(traces)) {
-    throw new Error("compile import is missing required fields");
-  }
-
-  return {
-    id,
-    ...(optionalString(value, "layoutId") !== undefined
-      ? { layoutId: optionalString(value, "layoutId") }
-      : {}),
-    traces: traces.map(compileTraceFromUnknown),
-    roundTrip: compileRoundTripFromUnknown(value.roundTrip),
-  };
-};
-
-const compileExportFromUnknown = (value: unknown): CompileArtifactExport => {
-  if (!isRecord(value)) {
-    throw new Error("compile export must be an object");
-  }
-
-  const id = optionalString(value, "id");
-  const profileId = optionalString(value, "profileId");
-  const payloadKind = optionalString(value, "payloadKind");
-  const bytes = value.bytes;
-  const cIdentifier = optionalString(value, "cIdentifier");
-  const cArray = optionalString(value, "cArray");
-
-  if (
-    !id ||
-    !profileId ||
-    !payloadKind ||
-    !cIdentifier ||
-    !cArray ||
-    !Array.isArray(bytes) ||
-    bytes.some((byte) => typeof byte !== "number")
-  ) {
-    throw new Error("compile export is missing required fields");
-  }
-
-  return {
-    id,
-    profileId,
-    ...(optionalString(value, "layoutId") !== undefined
-      ? { layoutId: optionalString(value, "layoutId") }
-      : {}),
-    payloadKind,
-    ...(optionalNumber(value, "commandByte") !== undefined
-      ? { commandByte: optionalNumber(value, "commandByte") }
-      : {}),
-    bytes,
-    cIdentifier,
-    cArray,
-  };
-};
-
-const compileDiagnosticFromUnknown = (value: unknown): CompileDiagnostic => {
-  if (!isRecord(value)) {
-    throw new Error("compile diagnostic must be an object");
-  }
-
-  const severity = optionalString(value, "severity");
-  const code = optionalString(value, "code");
-  const message = optionalString(value, "message");
-
-  if (!severity || !code || !message) {
-    throw new Error("compile diagnostic is missing required fields");
-  }
-
-  return {
-    severity,
-    code,
-    message,
-    ...(optionalString(value, "path") !== undefined
-      ? { path: optionalString(value, "path") }
-      : {}),
-  };
-};
-
-const commandLabel = (commandByte: number | undefined): string =>
-  commandByte === undefined
-    ? "-"
-    : `0x${commandByte.toString(16).padStart(2, "0").toUpperCase()}`;
-
-const byteOffsetLabel = (byteOffset: number): string =>
-  `0x${byteOffset.toString(16).padStart(2, "0")}`;
-
-const bitRangeLabel = (bitRange: readonly [number, number] | undefined) =>
-  bitRange ? `${bitRange[0]}..${bitRange[1]}` : "-";
-
-const byteValueLabel = (byte: number | undefined): string =>
-  byte === undefined ? "-" : byteLiteral(byte);
-
-const levelLabel = (level: CompileLevelRef): string =>
-  `${level.displayName} (${level.rawCode})`;
-
-const diagnosticTone = (severity: string): string => {
-  if (severity === "error") {
-    return "border-rose-200 bg-rose-50 text-rose-800";
-  }
-  if (severity === "warning") {
-    return "border-amber-200 bg-amber-50 text-amber-800";
-  }
-
-  return "border-cyan-200 bg-cyan-50 text-cyan-800";
-};
-
-const waveformFromProject = (
-  project: CompileProjectDocument,
-  waveformSetId: string | undefined,
-): Record<string, unknown> | undefined => {
-  const sets = project.waveformSets;
-
-  if (!Array.isArray(sets)) {
+const parsedProject = (source: string): EpdLutProject | undefined => {
+  try {
+    const parsed: unknown = JSON.parse(source);
+    return typeof parsed === "object" && parsed !== null
+      ? (parsed as EpdLutProject)
+      : undefined;
+  } catch {
     return undefined;
   }
-
-  const set =
-    sets.find(
-      (candidate) => isRecord(candidate) && candidate.id === waveformSetId,
-    ) ?? sets[0];
-
-  return isRecord(set) && isRecord(set.waveform) ? set.waveform : undefined;
 };
 
-const trackIdFromPath = (entry: CompileTimelineEntry, marker: string): string =>
-  entry.path.split(marker)[0]?.slice("tracks.".length) ?? "";
-
-const encodedPath =
-  (
-    waveformSetId: string | undefined,
-    entry: CompileTimelineEntry,
-    field: "frames" | "repeat",
-  ) =>
-  (project: CompileProjectDocument): Record<string, unknown> | undefined => {
-    const waveform = waveformFromProject(project, waveformSetId);
-
-    if (!waveform) {
-      return undefined;
-    }
-
-    const storageModel = optionalString(waveform, "storageModel");
-
-    if (storageModel === "ucPerTrackStateTable") {
-      const tracks = waveform.tracks;
-
-      if (!Array.isArray(tracks) || entry.stateIndex === undefined) {
-        return undefined;
-      }
-
-      const trackId = trackIdFromPath(entry, ".states.");
-      const track = tracks.find(
-        (candidate) => isRecord(candidate) && candidate.id === trackId,
-      );
-
-      if (!isRecord(track) || !Array.isArray(track.states)) {
-        return undefined;
-      }
-
-      const state = track.states.find(
-        (candidate) =>
-          isRecord(candidate) && candidate.index === entry.stateIndex,
-      );
-
-      if (!isRecord(state)) {
-        return undefined;
-      }
-
-      if (field === "repeat") {
-        return isRecord(state.repeat) ? state.repeat : undefined;
-      }
-
-      return Array.isArray(state.frames) &&
-        isRecord(state.frames[entry.phaseIndex])
-        ? state.frames[entry.phaseIndex]
-        : undefined;
-    }
-
-    if (storageModel === "ssdSharedTiming") {
-      const groups = waveform.sharedTiming;
-
-      if (!Array.isArray(groups) || entry.groupIndex === undefined) {
-        return undefined;
-      }
-
-      const group = groups.find(
-        (candidate) =>
-          isRecord(candidate) && candidate.index === entry.groupIndex,
-      );
-
-      if (!isRecord(group)) {
-        return undefined;
-      }
-
-      if (field === "repeat") {
-        return isRecord(group.repeat) ? group.repeat : undefined;
-      }
-
-      return Array.isArray(group.phases) &&
-        isRecord(group.phases[entry.phaseIndex]) &&
-        isRecord(group.phases[entry.phaseIndex].frames)
-        ? group.phases[entry.phaseIndex].frames
-        : undefined;
-    }
-
-    return undefined;
-  };
-
-const levelPath =
-  (waveformSetId: string | undefined, entry: CompileTimelineEntry) =>
-  (project: CompileProjectDocument): Record<string, unknown> | undefined => {
-    const waveform = waveformFromProject(project, waveformSetId);
-
-    if (!waveform) {
-      return undefined;
-    }
-
-    const storageModel = optionalString(waveform, "storageModel");
-    const tracks = waveform.tracks;
-
-    if (!Array.isArray(tracks)) {
-      return undefined;
-    }
-
-    if (storageModel === "ucPerTrackStateTable") {
-      const trackId = trackIdFromPath(entry, ".states.");
-      const track = tracks.find(
-        (candidate) => isRecord(candidate) && candidate.id === trackId,
-      );
-
-      if (
-        !isRecord(track) ||
-        !Array.isArray(track.states) ||
-        entry.stateIndex === undefined
-      ) {
-        return undefined;
-      }
-
-      const state = track.states.find(
-        (candidate) =>
-          isRecord(candidate) && candidate.index === entry.stateIndex,
-      );
-
-      return isRecord(state) &&
-        Array.isArray(state.levelSelection) &&
-        isRecord(state.levelSelection[entry.phaseIndex])
-        ? state.levelSelection[entry.phaseIndex]
-        : undefined;
-    }
-
-    if (storageModel === "ssdSharedTiming") {
-      const trackId = trackIdFromPath(entry, ".sharedTiming.");
-      const track = tracks.find(
-        (candidate) => isRecord(candidate) && candidate.id === trackId,
-      );
-      const groups = waveform.sharedTiming;
-
-      if (
-        !isRecord(track) ||
-        !Array.isArray(track.phaseLevels) ||
-        !Array.isArray(groups) ||
-        entry.groupIndex === undefined
-      ) {
-        return undefined;
-      }
-
-      const groupPosition = groups.findIndex(
-        (candidate) =>
-          isRecord(candidate) && candidate.index === entry.groupIndex,
-      );
-      const group = groups[groupPosition];
-
-      if (
-        groupPosition < 0 ||
-        !isRecord(group) ||
-        !Array.isArray(group.phases)
-      ) {
-        return undefined;
-      }
-
-      const levelIndex = groupPosition * group.phases.length + entry.phaseIndex;
-
-      return isRecord(track.phaseLevels[levelIndex])
-        ? track.phaseLevels[levelIndex]
-        : undefined;
-    }
-
-    return undefined;
-  };
-
-export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
-  const payloadFileInputRef = useRef<HTMLInputElement>(null);
-  const projectFileInputRef = useRef<HTMLInputElement>(null);
-  const firstProfile = profiles[0];
-  const firstLayout = firstProfile?.layouts[0];
-  const [profileId, setProfileId] = useState(firstProfile?.id ?? "");
-  const [layoutId, setLayoutId] = useState(firstLayout?.id ?? "");
-  const [payloadSource, setPayloadSource] = useState(() =>
-    firstProfile ? samplePayload(firstProfile, firstLayout) : "",
-  );
-  const [exports, setExports] = useState<readonly CompileArtifactExport[]>([]);
-  const [imports, setImports] = useState<readonly CompileImportReport[]>([]);
-  const [diagnostics, setDiagnostics] = useState<readonly CompileDiagnostic[]>(
-    [],
-  );
-  const [projectSource, setProjectSource] = useState("");
-  const [timelines, setTimelines] = useState<readonly CompileTimelineReport[]>(
-    [],
-  );
-  const [selectorViews, setSelectorViews] = useState<
-    readonly CompileSelectorView[]
-  >([]);
-  const [error, setError] = useState<string | undefined>();
-  const [isCompiling, setIsCompiling] = useState(false);
-
-  const selectedProfile = useMemo(
-    () => profiles.find((profile) => profile.id === profileId) ?? firstProfile,
-    [firstProfile, profileId, profiles],
-  );
-  const selectedLayout = useMemo(
-    () =>
-      selectedProfile?.layouts.find((layout) => layout.id === layoutId) ??
-      selectedProfile?.layouts[0],
-    [layoutId, selectedProfile],
-  );
-  const selectedExport = exports[0];
-  const selectedImport = imports[0];
-  const selectedTimeline = timelines[0];
-  const selectedSelectorView = selectorViews[0];
-  const outputBaseName =
-    selectedExport?.cIdentifier ?? `${selectedProfile?.id ?? "profile"}-lut`;
-  const visibleTraces = selectedImport?.traces.slice(0, 64) ?? [];
-  const visibleDifferences =
-    selectedImport?.roundTrip.differences.slice(0, 32) ?? [];
-  const visibleDiagnostics = diagnostics.slice(0, 12);
-  const visibleTimelineEntries =
-    selectedTimeline?.tracks
-      .flatMap((track) =>
-        track.entries.map((entry) => ({
-          track,
-          entry,
-        })),
-      )
-      .slice(0, 96) ?? [];
-
-  if (!selectedProfile || !selectedLayout) {
-    return null;
-  }
-
-  const resetSample = (profile = selectedProfile, layout = selectedLayout) => {
-    setPayloadSource(samplePayload(profile, layout));
-    setExports([]);
-    setImports([]);
-    setDiagnostics([]);
-    setProjectSource("");
-    setTimelines([]);
-    setSelectorViews([]);
-    setError(undefined);
-  };
-
-  const changeProfile = (nextProfileId: string) => {
-    const nextProfile =
-      profiles.find((profile) => profile.id === nextProfileId) ??
-      selectedProfile;
-    const nextLayout = nextProfile.layouts[0];
-
-    setProfileId(nextProfile.id);
-    setLayoutId(nextLayout?.id ?? "");
-    resetSample(nextProfile, nextLayout);
-  };
-
-  const changeLayout = (nextLayoutId: string) => {
-    const nextLayout =
-      selectedProfile.layouts.find((layout) => layout.id === nextLayoutId) ??
-      selectedLayout;
-
-    setLayoutId(nextLayout.id);
-    resetSample(selectedProfile, nextLayout);
-  };
-
-  const compileRequest = async (body: CompileProjectDocument) => {
-    setIsCompiling(true);
-    setError(undefined);
-    setExports([]);
-    setImports([]);
-    setDiagnostics([]);
-    setTimelines([]);
-    setSelectorViews([]);
-
-    try {
-      const response = await fetch("/api/compile", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      const json: unknown = await response.json();
-
-      if (!isRecord(json)) {
-        throw new Error("compile response must be an object");
-      }
-      const nextDiagnostics = json.diagnostics;
-      if (nextDiagnostics !== undefined && !Array.isArray(nextDiagnostics)) {
-        throw new Error("compile response diagnostics must be an array");
-      }
-
-      setDiagnostics(nextDiagnostics?.map(compileDiagnosticFromUnknown) ?? []);
-
-      if (!response.ok) {
-        throw new Error(optionalString(json, "error") ?? "compile failed");
-      }
-
-      const nextExports = json.exports;
-      if (!Array.isArray(nextExports)) {
-        throw new Error("compile response is missing exports");
-      }
-
-      const nextImports = json.imports;
-      if (!Array.isArray(nextImports)) {
-        throw new Error("compile response is missing imports");
-      }
-
-      const nextTimelines = json.timelines;
-      if (!Array.isArray(nextTimelines)) {
-        throw new Error("compile response is missing timelines");
-      }
-
-      const nextSelectorViews = json.selectorViews;
-      if (!Array.isArray(nextSelectorViews)) {
-        throw new Error("compile response is missing selector views");
-      }
-
-      setProjectSource(formatJson(json.project));
-      setExports(nextExports.map(compileExportFromUnknown));
-      setImports(nextImports.map(compileImportFromUnknown));
-      setTimelines(nextTimelines as readonly CompileTimelineReport[]);
-      setSelectorViews(nextSelectorViews as readonly CompileSelectorView[]);
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "compile failed");
-    } finally {
-      setIsCompiling(false);
-    }
-  };
-
-  const compile = async () => {
-    setProjectSource("");
-
-    await compileRequest({
-      profileId: selectedProfile.id,
-      payloads: [
-        {
-          id: `${selectedProfile.id}-${selectedLayout.id}`,
-          cArray: payloadSource,
-          payloadKind: "registerPayload",
-          layoutId: selectedLayout.id,
-          waveformSetId: `${selectedProfile.id}-workspace`,
-          ...(selectedProfile.selectorContextId
-            ? { selectorContextId: selectedProfile.selectorContextId }
-            : {}),
-        },
-      ],
-      options: {
-        layoutIds: [selectedLayout.id],
-        cIdentifierPrefix: "workspace-",
-        cColumns: 12,
-      },
-    });
-  };
-
-  const compileProject = async () => {
-    try {
-      const project = JSON.parse(projectSource) as CompileProjectDocument;
-
-      await compileRequest({
-        profileId: selectedProfile.id,
-        project,
-        options: {
-          layoutIds: [selectedLayout.id],
-          cIdentifierPrefix: "workspace-",
-          cColumns: 12,
-        },
-      });
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "compile failed");
-    }
-  };
-
-  const updateTimelineRaw = (
-    entry: CompileTimelineEntry,
-    field: "frames" | "repeat",
-    value: string,
-  ) => {
-    const nextRaw = Number(value);
-
-    if (!Number.isInteger(nextRaw) || nextRaw < 0 || nextRaw > 255) {
-      setError("raw value must be an integer from 0 to 255");
-      return;
-    }
-
-    try {
-      const project = JSON.parse(projectSource) as CompileProjectDocument;
-      const target = encodedPath(
-        selectedTimeline?.waveformSetId,
-        entry,
-        field,
-      )(project);
-
-      if (!target) {
-        throw new Error(`cannot locate ${field} in project JSON`);
-      }
-
-      target.raw = nextRaw;
-      if (typeof target.semantic === "number") {
-        target.semantic = nextRaw;
-      }
-
-      setProjectSource(formatJson(project));
-      setExports([]);
-      setImports([]);
-      setDiagnostics([]);
-      setError(undefined);
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "edit failed");
-    }
-  };
-
-  const updateTimelineLevel = (entry: CompileTimelineEntry, value: string) => {
-    const nextRaw = Number(value);
-
-    if (!Number.isInteger(nextRaw) || nextRaw < 0 || nextRaw > 3) {
-      setError("level raw code must be an integer from 0 to 3");
-      return;
-    }
-
-    try {
-      const project = JSON.parse(projectSource) as CompileProjectDocument;
-      const target = levelPath(selectedTimeline?.waveformSetId, entry)(project);
-
-      if (!target) {
-        throw new Error("cannot locate level in project JSON");
-      }
-
-      target.rawCode = nextRaw;
-      if (typeof target.displayName === "string") {
-        target.displayName = target.displayName.replace(
-          / code \d+$/,
-          ` code ${nextRaw}`,
-        );
-      }
-
-      setProjectSource(formatJson(project));
-      setExports([]);
-      setImports([]);
-      setDiagnostics([]);
-      setError(undefined);
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "edit failed");
-    }
-  };
-
-  const loadPayloadFile = (input: HTMLInputElement) => {
-    const file = input.files?.[0];
-
-    input.value = "";
-
-    if (!file) {
-      return;
-    }
-
-    const lowerName = file.name.toLowerCase();
-    const source: Promise<LoadedPayloadFile> | null =
-      lowerName.endsWith(".json") || file.type === "application/json"
-        ? file.text().then((text) => {
-            const artifact: unknown = JSON.parse(text);
-
-            if (
-              !isRecord(artifact) ||
-              !Array.isArray(artifact.bytes) ||
-              artifact.bytes.some((byte) => typeof byte !== "number")
-            ) {
-              throw new Error("artifact JSON must include bytes");
-            }
-
-            return {
-              content: cArrayFromBytes("input_lut", artifact.bytes, 12),
-              profileId: optionalString(artifact, "profileId"),
-              layoutId: optionalString(artifact, "layoutId"),
-            };
-          })
-        : null;
-    const payload: Promise<LoadedPayloadFile> =
-      source ??
-      (lowerName.endsWith(".bin") || file.type === "application/octet-stream"
-        ? file.arrayBuffer().then((buffer) => ({
-            content: cArrayFromBytes(
-              "input_lut",
-              [...new Uint8Array(buffer)],
-              12,
-            ),
-          }))
-        : file.text().then((content) => ({ content })));
-
-    void payload
-      .then(({ content, layoutId: nextLayoutId, profileId: nextProfileId }) => {
-        const nextProfile = nextProfileId
-          ? profiles.find((profile) => profile.id === nextProfileId)
-          : undefined;
-        const nextLayout = nextProfile?.layouts.find(
-          (layout) => layout.id === nextLayoutId,
-        );
-
-        if (nextProfile) {
-          setProfileId(nextProfile.id);
-          setLayoutId(nextLayout?.id ?? nextProfile.layouts[0]?.id ?? "");
-        } else if (
-          nextLayoutId &&
-          selectedProfile.layouts.some((layout) => layout.id === nextLayoutId)
-        ) {
-          setLayoutId(nextLayoutId);
-        }
-
-        setPayloadSource(content);
-        setExports([]);
-        setImports([]);
-        setDiagnostics([]);
-        setProjectSource("");
-        setTimelines([]);
-        setSelectorViews([]);
-        setError(undefined);
-      })
-      .catch((caught: unknown) => {
-        setError(caught instanceof Error ? caught.message : "file load failed");
-      });
-  };
-
-  const loadTextFile = (
-    input: HTMLInputElement,
-    onLoad: (content: string) => void,
-  ) => {
-    const file = input.files?.[0];
-
-    input.value = "";
-
-    if (!file) {
-      return;
-    }
-
-    void file
-      .text()
-      .then(onLoad)
-      .catch((caught: unknown) => {
-        setError(caught instanceof Error ? caught.message : "file load failed");
-      });
-  };
-
-  return (
-    <section className="grid gap-4 rounded-lg border border-zinc-200 bg-white p-4 shadow-sm">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2 text-sm font-semibold text-zinc-900">
-            <FileCode2 className="size-4 text-cyan-700" />
-            Compile workspace
-          </div>
-          <div className="mt-1 font-mono text-xs text-zinc-500">
-            {selectedProfile.vendor} / {selectedProfile.family}
-          </div>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => resetSample()}
-          >
-            <RefreshCcw className="size-3.5" />
-            Sample
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            onClick={() => {
-              void compile();
-            }}
-            disabled={isCompiling}
-          >
-            <Play className="size-3.5" />
-            {isCompiling ? "Compiling" : "Compile"}
-          </Button>
-        </div>
-      </div>
-
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(24rem,0.8fr)]">
-        <div className="grid gap-3">
-          <div className="grid gap-3 md:grid-cols-2">
-            <label className="grid gap-1.5 text-sm font-medium text-zinc-700">
-              Profile
-              <select
-                value={selectedProfile.id}
-                onChange={(event) => changeProfile(event.target.value)}
-                className="h-9 rounded-md border border-zinc-300 bg-white px-3 text-sm text-zinc-950 outline-none transition focus:border-cyan-700 focus:ring-3 focus:ring-cyan-700/15"
-              >
-                {profiles.map((profile) => (
-                  <option key={profile.id} value={profile.id}>
-                    {profile.family}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="grid gap-1.5 text-sm font-medium text-zinc-700">
-              Layout
-              <select
-                value={selectedLayout.id}
-                onChange={(event) => changeLayout(event.target.value)}
-                className="h-9 rounded-md border border-zinc-300 bg-white px-3 text-sm text-zinc-950 outline-none transition focus:border-cyan-700 focus:ring-3 focus:ring-cyan-700/15"
-              >
-                {selectedProfile.layouts.map((layout) => (
-                  <option key={layout.id} value={layout.id}>
-                    {layout.displayName}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-
-          <div className="grid gap-1.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <label
-                htmlFor="payload-source"
-                className="text-sm font-medium text-zinc-700"
-              >
-                Payload
-              </label>
-              <input
-                ref={payloadFileInputRef}
-                type="file"
-                accept=".bin,.c,.h,.json,.txt,application/json,application/octet-stream,text/plain,text/x-c"
-                className="hidden"
-                onChange={(event) => loadPayloadFile(event.currentTarget)}
-              />
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => payloadFileInputRef.current?.click()}
-              >
-                <Upload className="size-3.5" />
-                Load
-              </Button>
-            </div>
-            <textarea
-              id="payload-source"
-              value={payloadSource}
-              onChange={(event) => {
-                setPayloadSource(event.target.value);
-                setExports([]);
-                setImports([]);
-                setDiagnostics([]);
-                setProjectSource("");
-                setTimelines([]);
-                setSelectorViews([]);
-                setError(undefined);
-              }}
-              spellCheck={false}
-              className="min-h-80 resize-y rounded-md border border-zinc-300 bg-zinc-950 p-3 font-mono text-xs leading-5 text-zinc-50 outline-none transition focus:border-cyan-600 focus:ring-3 focus:ring-cyan-600/20"
-            />
-          </div>
-
-          <div className="grid gap-2 rounded-md border border-zinc-200 bg-zinc-50 p-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-sm font-semibold text-zinc-800">
-                <FileCode2 className="size-4 text-emerald-700" />
-                Waveform Editor
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <input
-                  ref={projectFileInputRef}
-                  type="file"
-                  accept=".json,application/json"
-                  className="hidden"
-                  onChange={(event) =>
-                    loadTextFile(event.currentTarget, (content) => {
-                      setProjectSource(content);
-                      setExports([]);
-                      setImports([]);
-                      setDiagnostics([]);
-                      setTimelines([]);
-                      setSelectorViews([]);
-                      setError(undefined);
-                    })
-                  }
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => projectFileInputRef.current?.click()}
-                >
-                  <Upload className="size-3.5" />
-                  Load
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() =>
-                    downloadText(
-                      `${selectedProfile.id}-${selectedLayout.id}-project.json`,
-                      projectSource,
-                      "application/json",
-                    )
-                  }
-                  disabled={projectSource.length === 0}
-                >
-                  <Download className="size-3.5" />
-                  Save
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    void compileProject();
-                  }}
-                  disabled={isCompiling || projectSource.length === 0}
-                >
-                  <Play className="size-3.5" />
-                  Compile IR
-                </Button>
-              </div>
-            </div>
-            <textarea
-              value={projectSource}
-              onChange={(event) => {
-                setProjectSource(event.target.value);
-                setExports([]);
-                setImports([]);
-                setDiagnostics([]);
-                setTimelines([]);
-                setSelectorViews([]);
-                setError(undefined);
-              }}
-              spellCheck={false}
-              className="min-h-80 resize-y rounded-md border border-zinc-300 bg-white p-3 font-mono text-xs leading-5 text-zinc-900 outline-none transition focus:border-emerald-600 focus:ring-3 focus:ring-emerald-600/20"
-            />
-          </div>
-        </div>
-
-        <div className="grid gap-3">
-          <div className="grid grid-cols-3 divide-x divide-zinc-200 overflow-hidden rounded-md border border-zinc-200">
-            <OutputMetric
-              label="Command"
-              value={commandLabel(
-                selectedExport?.commandByte ?? selectedLayout.commandByte,
-              )}
-            />
-            <OutputMetric
-              label="Bytes"
-              value={String(
-                selectedExport?.bytes.length ??
-                  selectedLayout.payloadLength ??
-                  0,
-              )}
-            />
-            <OutputMetric label="Layout" value={selectedLayout.id} />
-          </div>
-
-          {selectedImport ? (
-            <div className="grid grid-cols-3 divide-x divide-zinc-200 overflow-hidden rounded-md border border-zinc-200">
-              <OutputMetric
-                label="Round-trip"
-                value={
-                  selectedImport.roundTrip.differences.length === 0
-                    ? "clean"
-                    : `${selectedImport.roundTrip.differences.length} diff`
-                }
-              />
-              <OutputMetric
-                label="Decoded"
-                value={String(selectedImport.roundTrip.originalLength)}
-              />
-              <OutputMetric
-                label="Encoded"
-                value={String(selectedImport.roundTrip.encodedLength)}
-              />
-            </div>
-          ) : null}
-
-          {error ? (
-            <div className="flex min-h-16 items-start gap-2 rounded-md border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">
-              <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-              <span>{error}</span>
-            </div>
-          ) : selectedExport ? (
-            <div className="flex min-h-16 items-start gap-2 rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
-              <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
-              <span>{selectedExport.id}</span>
-            </div>
-          ) : (
-            <div className="min-h-16 rounded-md border border-zinc-200 bg-zinc-50 p-3 font-mono text-xs text-zinc-500">
-              idle
-            </div>
-          )}
-
-          {visibleDiagnostics.length > 0 ? (
-            <div className="overflow-hidden rounded-md border border-zinc-200 bg-white">
-              <div className="flex items-center justify-between gap-3 border-b border-zinc-200 bg-zinc-50 px-3 py-2">
-                <div className="flex items-center gap-2 text-sm font-semibold text-zinc-800">
-                  <AlertTriangle className="size-4 text-amber-700" />
-                  Diagnostics
-                </div>
-                <span className="font-mono text-xs text-zinc-500">
-                  {diagnostics.length}
-                </span>
-              </div>
-              <div className="grid gap-2 p-3">
-                {visibleDiagnostics.map((diagnostic, index) => (
-                  <div
-                    key={`${diagnostic.code}-${diagnostic.path ?? index}`}
-                    className={`rounded-md border p-2 text-xs ${diagnosticTone(
-                      diagnostic.severity,
-                    )}`}
-                  >
-                    <div className="flex flex-wrap items-center gap-2 font-mono">
-                      <span>{diagnostic.severity}</span>
-                      <span>{diagnostic.code}</span>
-                      {diagnostic.path ? <span>{diagnostic.path}</span> : null}
-                    </div>
-                    <div className="mt-1 text-sm">{diagnostic.message}</div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ) : null}
-
-          <div className="grid gap-1.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <label
-                htmlFor="c-array-output"
-                className="text-sm font-medium text-zinc-700"
-              >
-                C array
-              </label>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() =>
-                    downloadBytes(
-                      `${outputBaseName}.bin`,
-                      selectedExport?.bytes ?? [],
-                    )
-                  }
-                  disabled={!selectedExport}
-                >
-                  <Download className="size-3.5" />
-                  Raw
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() =>
-                    selectedExport
-                      ? downloadText(
-                          `${outputBaseName}.lut.json`,
-                          artifactJson(selectedExport),
-                          "application/json",
-                        )
-                      : undefined
-                  }
-                  disabled={!selectedExport}
-                >
-                  <Download className="size-3.5" />
-                  JSON
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() =>
-                    downloadText(
-                      `${outputBaseName}.h`,
-                      selectedExport ? artifactCHeader(selectedExport) : "",
-                      "text/x-c",
-                    )
-                  }
-                  disabled={!selectedExport}
-                >
-                  <Download className="size-3.5" />C
-                </Button>
-              </div>
-            </div>
-            <textarea
-              id="c-array-output"
-              value={selectedExport?.cArray ?? ""}
-              readOnly
-              spellCheck={false}
-              className="min-h-80 resize-y rounded-md border border-zinc-300 bg-zinc-50 p-3 font-mono text-xs leading-5 text-zinc-900 outline-none"
-            />
-          </div>
-
-          <div className="overflow-hidden rounded-md border border-zinc-200 bg-white">
-            <div className="flex items-center justify-between gap-3 border-b border-zinc-200 bg-zinc-50 px-3 py-2">
-              <div className="flex items-center gap-2 text-sm font-semibold text-zinc-800">
-                <Table2 className="size-4 text-amber-700" />
-                Byte Inspector
-              </div>
-              <span className="font-mono text-xs text-zinc-500">
-                {selectedImport
-                  ? `${selectedImport.traces.length} traces`
-                  : "idle"}
-              </span>
-            </div>
-            <div className="max-h-72 overflow-auto">
-              {visibleTraces.length > 0 ? (
-                <table className="w-full text-left text-xs">
-                  <thead className="sticky top-0 bg-white text-zinc-500">
-                    <tr>
-                      <th className="px-3 py-2 font-medium">Byte</th>
-                      <th className="px-3 py-2 font-medium">Bits</th>
-                      <th className="px-3 py-2 font-medium">IR path</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-zinc-100 font-mono">
-                    {visibleTraces.map((trace, index) => (
-                      <tr key={`${trace.path}-${trace.byteOffset}-${index}`}>
-                        <td className="whitespace-nowrap px-3 py-2 text-zinc-950">
-                          {byteOffsetLabel(trace.byteOffset)}
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-2 text-zinc-600">
-                          {bitRangeLabel(trace.bitRange)}
-                        </td>
-                        <td className="px-3 py-2 text-zinc-700">
-                          {trace.path}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              ) : (
-                <div className="p-3 font-mono text-xs text-zinc-500">
-                  compile to inspect decoded byte mappings
-                </div>
-              )}
-            </div>
-          </div>
-
-          <div className="overflow-hidden rounded-md border border-zinc-200 bg-white">
-            <div className="flex items-center justify-between gap-3 border-b border-zinc-200 bg-zinc-50 px-3 py-2">
-              <div className="flex items-center gap-2 text-sm font-semibold text-zinc-800">
-                <Table2 className="size-4 text-rose-700" />
-                Round-trip Diff
-              </div>
-              <span className="font-mono text-xs text-zinc-500">
-                {selectedImport
-                  ? `${selectedImport.roundTrip.differences.length} diffs`
-                  : "idle"}
-              </span>
-            </div>
-            <div className="max-h-52 overflow-auto">
-              {visibleDifferences.length > 0 ? (
-                <table className="w-full text-left text-xs">
-                  <thead className="sticky top-0 bg-white text-zinc-500">
-                    <tr>
-                      <th className="px-3 py-2 font-medium">Byte</th>
-                      <th className="px-3 py-2 font-medium">Before</th>
-                      <th className="px-3 py-2 font-medium">After</th>
-                      <th className="px-3 py-2 font-medium">Trace</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-zinc-100 font-mono">
-                    {visibleDifferences.map((difference) => (
-                      <tr key={difference.byteOffset}>
-                        <td className="whitespace-nowrap px-3 py-2 text-zinc-950">
-                          {byteOffsetLabel(difference.byteOffset)}
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-2 text-zinc-600">
-                          {byteValueLabel(difference.before)}
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-2 text-zinc-600">
-                          {byteValueLabel(difference.after)}
-                        </td>
-                        <td className="px-3 py-2 text-zinc-700">
-                          {difference.traces[0]?.path ?? "-"}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              ) : (
-                <div className="p-3 font-mono text-xs text-zinc-500">
-                  {selectedImport ? "clean" : "idle"}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
-        <div className="overflow-hidden rounded-md border border-zinc-200 bg-white">
-          <div className="flex items-center justify-between gap-3 border-b border-zinc-200 bg-zinc-50 px-3 py-2">
-            <div className="flex items-center gap-2 text-sm font-semibold text-zinc-800">
-              <Table2 className="size-4 text-cyan-700" />
-              Selector Context
-            </div>
-            <span className="font-mono text-xs text-zinc-500">
-              {selectedSelectorView
-                ? `${selectedSelectorView.classes.length} classes`
-                : "idle"}
-            </span>
-          </div>
-          <div className="max-h-80 overflow-auto">
-            {selectedSelectorView ? (
-              <div className="grid gap-3 p-3">
-                {selectedSelectorView.transitionMatrix ? (
-                  <table className="w-full text-left text-xs">
-                    <thead className="text-zinc-500">
-                      <tr>
-                        <th className="px-2 py-1 font-medium">
-                          {selectedSelectorView.transitionMatrix.rowInputId} /
-                          {selectedSelectorView.transitionMatrix.columnInputId}
-                        </th>
-                        <th className="px-2 py-1 font-medium">0</th>
-                        <th className="px-2 py-1 font-medium">1</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-zinc-100 font-mono">
-                      {selectedSelectorView.transitionMatrix.rows.map(
-                        (row, rowIndex) => (
-                          <tr key={rowIndex}>
-                            <td className="px-2 py-1 text-zinc-500">
-                              {rowIndex}
-                            </td>
-                            {[0, 1].map((columnIndex) => {
-                              const cell = row[columnIndex];
-
-                              return (
-                                <td
-                                  key={columnIndex}
-                                  className="px-2 py-1 text-zinc-800"
-                                >
-                                  {cell?.rawTrackName ?? cell?.trackId ?? "-"}
-                                </td>
-                              );
-                            })}
-                          </tr>
-                        ),
-                      )}
-                    </tbody>
-                  </table>
-                ) : null}
-
-                <table className="w-full text-left text-xs">
-                  <thead className="sticky top-0 bg-white text-zinc-500">
-                    <tr>
-                      <th className="px-2 py-1 font-medium">Class</th>
-                      <th className="px-2 py-1 font-medium">Bits</th>
-                      <th className="px-2 py-1 font-medium">Track</th>
-                      <th className="px-2 py-1 font-medium">Alias</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-zinc-100 font-mono">
-                    {selectedSelectorView.classes.map((entry) => (
-                      <tr key={entry.classId}>
-                        <td className="px-2 py-1 text-zinc-950">
-                          {entry.displayLabel}
-                        </td>
-                        <td className="whitespace-nowrap px-2 py-1 text-zinc-600">
-                          {entry.effectiveBits.join("")}
-                        </td>
-                        <td className="px-2 py-1 text-zinc-700">
-                          {entry.rawTrackName ?? entry.trackId ?? "-"}
-                        </td>
-                        <td className="px-2 py-1 text-zinc-500">
-                          {entry.aliasOf ?? "-"}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <div className="p-3 font-mono text-xs text-zinc-500">idle</div>
-            )}
-          </div>
-        </div>
-
-        <div className="overflow-hidden rounded-md border border-zinc-200 bg-white">
-          <div className="flex items-center justify-between gap-3 border-b border-zinc-200 bg-zinc-50 px-3 py-2">
-            <div className="flex items-center gap-2 text-sm font-semibold text-zinc-800">
-              <Table2 className="size-4 text-emerald-700" />
-              Timeline Viewer
-            </div>
-            <span className="font-mono text-xs text-zinc-500">
-              {selectedTimeline
-                ? `${visibleTimelineEntries.length} entries`
-                : "idle"}
-            </span>
-          </div>
-          <div className="max-h-80 overflow-auto">
-            {visibleTimelineEntries.length > 0 ? (
-              <table className="w-full text-left text-xs">
-                <thead className="sticky top-0 bg-white text-zinc-500">
-                  <tr>
-                    <th className="px-3 py-2 font-medium">Track</th>
-                    <th className="px-3 py-2 font-medium">Phase</th>
-                    <th className="px-3 py-2 font-medium">Level</th>
-                    <th className="px-3 py-2 font-medium">Frames</th>
-                    <th className="px-3 py-2 font-medium">Repeat</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-zinc-100 font-mono">
-                  {visibleTimelineEntries.map(({ track, entry }, index) => (
-                    <tr key={`${track.id}-${entry.path}-${index}`}>
-                      <td className="whitespace-nowrap px-3 py-2 text-zinc-950">
-                        {track.rawName}
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2 text-zinc-600">
-                        {entry.groupIndex ?? entry.stateIndex ?? "-"}.
-                        {entry.phaseIndex}
-                      </td>
-                      <td className="px-3 py-2 text-zinc-700">
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="number"
-                            min={0}
-                            max={3}
-                            defaultValue={entry.level.rawCode}
-                            aria-label={`${entry.path} level`}
-                            onBlur={(event) =>
-                              updateTimelineLevel(
-                                entry,
-                                event.currentTarget.value,
-                              )
-                            }
-                            className="h-7 w-14 rounded-md border border-zinc-300 bg-white px-2 font-mono text-xs text-zinc-900 outline-none transition focus:border-emerald-600 focus:ring-3 focus:ring-emerald-600/20"
-                          />
-                          <span>{levelLabel(entry.level)}</span>
-                        </div>
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2 text-zinc-700">
-                        <input
-                          type="number"
-                          min={0}
-                          max={255}
-                          defaultValue={entry.frames.raw}
-                          aria-label={`${entry.path} frames`}
-                          onBlur={(event) =>
-                            updateTimelineRaw(
-                              entry,
-                              "frames",
-                              event.currentTarget.value,
-                            )
-                          }
-                          className="h-7 w-16 rounded-md border border-zinc-300 bg-white px-2 font-mono text-xs text-zinc-900 outline-none transition focus:border-emerald-600 focus:ring-3 focus:ring-emerald-600/20"
-                        />
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2 text-zinc-700">
-                        <input
-                          type="number"
-                          min={0}
-                          max={255}
-                          defaultValue={entry.repeat.raw}
-                          aria-label={`${entry.path} repeat`}
-                          onBlur={(event) =>
-                            updateTimelineRaw(
-                              entry,
-                              "repeat",
-                              event.currentTarget.value,
-                            )
-                          }
-                          className="h-7 w-16 rounded-md border border-zinc-300 bg-white px-2 font-mono text-xs text-zinc-900 outline-none transition focus:border-emerald-600 focus:ring-3 focus:ring-emerald-600/20"
-                        />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            ) : (
-              <div className="p-3 font-mono text-xs text-zinc-500">idle</div>
-            )}
-          </div>
-        </div>
-      </div>
-    </section>
-  );
-}
-
-function OutputMetric({
+const diagnosticTone = (severity: string): string =>
+  severity === "error"
+    ? "border-rose-900/70 bg-rose-950/40 text-rose-200"
+    : "border-amber-900/70 bg-amber-950/40 text-amber-200";
+
+function Metric({
   label,
   value,
 }: {
@@ -1705,11 +290,856 @@ function OutputMetric({
   readonly value: string;
 }) {
   return (
-    <div className="min-w-0 bg-zinc-50 p-3">
-      <div className="text-xs text-zinc-500">{label}</div>
-      <div className="mt-1 truncate font-mono text-sm text-zinc-950">
+    <div className="min-w-0 border-r border-zinc-800 px-4 py-3 last:border-r-0">
+      <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-zinc-600">
+        {label}
+      </div>
+      <div className="mt-1 truncate font-mono text-sm text-zinc-100">
         {value}
       </div>
     </div>
+  );
+}
+
+function SelectorPanel({
+  view,
+}: {
+  readonly view: SelectorContextView | undefined;
+}) {
+  return (
+    <Panel
+      title="Selector map"
+      icon={Braces}
+      metric={view?.displayName ?? "idle"}
+    >
+      {view ? (
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="text-zinc-600">
+              <tr>
+                <th className="px-3 py-2 font-medium">Class</th>
+                <th className="px-3 py-2 font-medium">Bits</th>
+                <th className="px-3 py-2 font-medium">Meaning</th>
+                <th className="px-3 py-2 font-medium">Track</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-zinc-800">
+              {view.classes.map((entry) => (
+                <tr key={entry.classId}>
+                  <td className="px-3 py-2 font-mono text-cyan-300">
+                    {entry.classId}
+                  </td>
+                  <td className="px-3 py-2 font-mono text-zinc-400">
+                    {entry.effectiveBits.join("")}
+                  </td>
+                  <td className="px-3 py-2 text-zinc-300">
+                    {entry.displayLabel}
+                  </td>
+                  <td className="px-3 py-2 font-mono text-amber-300">
+                    {entry.rawTrackName ?? entry.trackId ?? "-"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <Empty>Compile a project to render the selector context.</Empty>
+      )}
+    </Panel>
+  );
+}
+
+function TimelinePanel({
+  timeline,
+  trackId,
+}: {
+  readonly timeline: ProjectTimelineReport | undefined;
+  readonly trackId: string | undefined;
+}) {
+  const track =
+    timeline?.tracks.find((candidate) => candidate.id === trackId) ??
+    timeline?.tracks[0];
+  return (
+    <Panel
+      title="Compact timeline"
+      icon={Waves}
+      metric={track ? `${track.rawName} · ${track.totalFrames} frames` : "idle"}
+    >
+      {track ? (
+        <div className="grid max-h-[30rem] gap-2 overflow-auto p-3">
+          {track.blocks.map((block) => (
+            <div
+              key={block.path}
+              className="grid gap-2 rounded border border-zinc-800 bg-zinc-950/60 p-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]">
+                <span
+                  className={
+                    block.status === "stop" ? "text-rose-300" : "text-zinc-300"
+                  }
+                >
+                  {block.status === "stop" ? "STOP" : `B${block.index}`}
+                </span>
+                <span className="text-zinc-600">
+                  @{block.startFrame} · cycle {block.cycleFrames} · ×
+                  {block.repeatCount} · total {block.totalFrames}
+                </span>
+              </div>
+              <div className="flex min-h-8 overflow-hidden rounded bg-zinc-900">
+                {block.phases.map((phase) => (
+                  <div
+                    key={phase.path}
+                    title={`${phase.level.displayName} · ${phase.frames.semantic} frames`}
+                    style={{ flexGrow: Math.max(phase.frames.semantic, 1) }}
+                    className={`grid min-w-8 place-items-center border-r border-zinc-950 px-1 font-mono text-[10px] last:border-r-0 ${
+                      phase.status === "skip"
+                        ? "bg-zinc-800 text-zinc-600"
+                        : phase.level.rawCode === 0
+                          ? "bg-zinc-700 text-zinc-200"
+                          : phase.level.rawCode === 1
+                            ? "bg-cyan-950 text-cyan-200"
+                            : phase.level.rawCode === 2
+                              ? "bg-amber-950 text-amber-200"
+                              : "bg-rose-950 text-rose-200"
+                    }`}
+                  >
+                    {phase.status === "skip" ? "skip" : phase.frames.semantic}
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <Empty>Compile IR to calculate timeline blocks.</Empty>
+      )}
+    </Panel>
+  );
+}
+
+function ByteInspector({
+  report,
+  output,
+}: {
+  readonly report: ProjectImportInspection | undefined;
+  readonly output: RawArtifactExport | undefined;
+}) {
+  const traces = useMemo(() => {
+    const grouped = new Map<number, ProjectImportInspection["traces"]>();
+    report?.traces.forEach((trace) => {
+      grouped.set(trace.byteOffset, [
+        ...(grouped.get(trace.byteOffset) ?? []),
+        trace,
+      ]);
+    });
+    return grouped;
+  }, [report]);
+  const bytes = output?.bytes ?? report?.bytes ?? [];
+  return (
+    <Panel
+      title="Byte inspector"
+      icon={Table2}
+      metric={`${bytes.length} bytes`}
+    >
+      {bytes.length > 0 ? (
+        <div className="max-h-[34rem] overflow-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="sticky top-0 bg-zinc-900 text-zinc-600">
+              <tr>
+                <th className="px-3 py-2 font-medium">Offset</th>
+                <th className="px-3 py-2 font-medium">Value</th>
+                <th className="px-3 py-2 font-medium">Kind</th>
+                <th className="px-3 py-2 font-medium">Bits / IR path</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-zinc-800 font-mono">
+              {bytes.map((byte, offset) => {
+                const entries = traces.get(offset) ?? [];
+                const kind = entries[0]?.kind ?? "unknown";
+                return (
+                  <tr key={offset}>
+                    <td className="px-3 py-2 text-zinc-500">
+                      0x{offset.toString(16).padStart(3, "0")}
+                    </td>
+                    <td className="px-3 py-2 text-amber-300">
+                      {byteLiteral(byte)}
+                    </td>
+                    <td className="px-3 py-2 text-cyan-400">{kind}</td>
+                    <td className="px-3 py-2 text-zinc-400">
+                      {entries.length > 0
+                        ? entries
+                            .map(
+                              (entry) =>
+                                `${entry.bitRange ? `[${entry.bitRange[1]}:${entry.bitRange[0]}] ` : ""}${entry.path}`,
+                            )
+                            .join(" · ")
+                        : "unmapped"}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <Empty>Compile payloads to inspect byte mappings.</Empty>
+      )}
+    </Panel>
+  );
+}
+
+function Panel({
+  title,
+  icon: Icon,
+  metric,
+  children,
+}: {
+  readonly title: string;
+  readonly icon: typeof Table2;
+  readonly metric: string;
+  readonly children: React.ReactNode;
+}) {
+  return (
+    <section className="overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950/70">
+      <div className="flex items-center justify-between gap-3 border-b border-zinc-800 bg-zinc-900/70 px-4 py-3">
+        <div className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
+          <Icon className="size-4 text-cyan-400" />
+          {title}
+        </div>
+        <span className="max-w-[60%] truncate font-mono text-[10px] uppercase tracking-[0.12em] text-zinc-600">
+          {metric}
+        </span>
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function Empty({ children }: { readonly children: React.ReactNode }) {
+  return (
+    <div className="p-6 text-center font-mono text-xs text-zinc-600">
+      {children}
+    </div>
+  );
+}
+
+export function CompileWorkspace({ profiles }: CompileWorkspaceProps) {
+  const firstProfile = profiles[0];
+  const initialMode = modeFor(firstProfile, firstProfile.defaultModeId);
+  const initialLayout = activeLayouts(firstProfile, initialMode)[0];
+  const payloadFileRef = useRef<HTMLInputElement>(null);
+  const projectFileRef = useRef<HTMLInputElement>(null);
+  const [profileId, setProfileId] = useState(firstProfile.id);
+  const [modeId, setModeId] = useState(initialMode.id);
+  const [layoutId, setLayoutId] = useState(initialLayout?.id ?? "");
+  const [drafts, setDrafts] = useState(() =>
+    initialDrafts(firstProfile, initialMode),
+  );
+  const [projectSource, setProjectSource] = useState("");
+  const [result, setResult] =
+    useState<CompileProjectInspectionResult>(emptyResult);
+  const [error, setError] = useState<string>();
+  const [isCompiling, setIsCompiling] = useState(false);
+
+  const profile =
+    profiles.find((candidate) => candidate.id === profileId) ?? firstProfile;
+  const mode = modeFor(profile, modeId);
+  const layouts = useMemo(() => activeLayouts(profile, mode), [mode, profile]);
+  const layout =
+    layouts.find((candidate) => candidate.id === layoutId) ?? layouts[0];
+  const project = useMemo(() => parsedProject(projectSource), [projectSource]);
+  const selectedExport =
+    result.exports.find((entry) => entry.layoutId === layout?.id) ??
+    result.exports[0];
+  const selectedImport =
+    result.imports.find((entry) => entry.layoutId === layout?.id) ??
+    result.imports[0];
+  const timeline = result.timelines[0];
+  const selectedTrackId = layout?.trackId ?? timeline?.tracks[0]?.id;
+  const outputBase =
+    selectedExport?.cIdentifier ?? `${profile.id}-${layout?.id ?? "lut"}`;
+
+  const clearCompileResult = () => {
+    setResult(emptyResult);
+    setError(undefined);
+  };
+
+  const resetFor = (nextProfile: ControllerProfile, nextModeId: string) => {
+    const nextMode = modeFor(nextProfile, nextModeId);
+    const nextLayouts = activeLayouts(nextProfile, nextMode);
+    setProfileId(nextProfile.id);
+    setModeId(nextMode.id);
+    setLayoutId(nextLayouts[0]?.id ?? "");
+    setDrafts(initialDrafts(nextProfile, nextMode));
+    setProjectSource("");
+    clearCompileResult();
+  };
+
+  const compileRequest = async (body: Record<string, unknown>) => {
+    setIsCompiling(true);
+    setError(undefined);
+    try {
+      const response = await fetch("/api/compile", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const json: unknown = await response.json();
+      if (typeof json !== "object" || json === null) {
+        throw new Error("compile response must be an object");
+      }
+      const data = json as CompileResponse;
+      setResult({
+        imports: Array.isArray(data.imports) ? data.imports : [],
+        timelines: Array.isArray(data.timelines) ? data.timelines : [],
+        selectorViews: Array.isArray(data.selectorViews)
+          ? data.selectorViews
+          : [],
+        exports: Array.isArray(data.exports) ? data.exports : [],
+        diagnostics: Array.isArray(data.diagnostics) ? data.diagnostics : [],
+      });
+      if (data.project) {
+        setProjectSource(`${JSON.stringify(data.project, null, 2)}\n`);
+      }
+      if (!response.ok) {
+        setError(data.error ?? "compile failed");
+      }
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "compile failed");
+    } finally {
+      setIsCompiling(false);
+    }
+  };
+
+  const compilePayloads = async () => {
+    const waveformSetId = `${profile.id}-${mode.id}-workspace`;
+    await compileRequest({
+      profileId: profile.id,
+      payloads: layouts.map((candidate) => {
+        const draft = drafts[candidate.id] ?? {
+          format: "cArray" as const,
+          source: cArrayFromBytes(
+            "input_lut",
+            sampleBytes(profile, candidate, mode),
+          ),
+        };
+        return {
+          id: `${profile.id}-${mode.id}-${candidate.id}`,
+          controllerModeId: mode.id,
+          layoutId: candidate.id,
+          ...(candidate.commandByte !== undefined
+            ? { commandByte: candidate.commandByte }
+            : {}),
+          waveformSetId,
+          displayName: mode.displayName,
+          format: draft.format,
+          ...(draft.format === "cArray"
+            ? { source: draft.source }
+            : { bytes: draft.bytes }),
+          ...(draft.provenance ? { provenance: draft.provenance } : {}),
+        };
+      }),
+      options: { waveformSetId, cIdentifierPrefix: "hsepd_", cColumns: 12 },
+    });
+  };
+
+  const compileProject = async () => {
+    if (!project) {
+      setError("project JSON is invalid");
+      return;
+    }
+    await compileRequest({
+      profileId: profile.id,
+      project,
+      options: { cIdentifierPrefix: "hsepd_", cColumns: 12 },
+    });
+  };
+
+  const updateDraftText = (source: string) => {
+    if (!layout) {
+      return;
+    }
+    setDrafts((current) => ({
+      ...current,
+      [layout.id]: { format: "cArray", source },
+    }));
+    setProjectSource("");
+    clearCompileResult();
+  };
+
+  const loadPayloadFile = (input: HTMLInputElement) => {
+    const file = input.files?.[0];
+    input.value = "";
+    if (!file || !layout) {
+      return;
+    }
+    const lowerName = file.name.toLowerCase();
+    const load = async () => {
+      if (lowerName.endsWith(".json") || file.type === "application/json") {
+        const value: unknown = JSON.parse(await file.text());
+        if (typeof value !== "object" || value === null) {
+          throw new Error("register artifact JSON must be an object");
+        }
+        const artifact = value as Record<string, unknown>;
+        if (
+          !Array.isArray(artifact.bytes) ||
+          artifact.bytes.some((byte) => typeof byte !== "number")
+        ) {
+          throw new Error("register artifact JSON must contain bytes");
+        }
+        const nextProfile =
+          profiles.find((candidate) => candidate.id === artifact.profileId) ??
+          profile;
+        const nextMode = modeFor(
+          nextProfile,
+          typeof artifact.controllerModeId === "string"
+            ? artifact.controllerModeId
+            : nextProfile.defaultModeId,
+        );
+        const nextLayout = resolveRegisterArtifactLayout(nextProfile, artifact);
+        if (!activeLayouts(nextProfile, nextMode).includes(nextLayout)) {
+          throw new Error(
+            "artifact layout is not active in its controller mode",
+          );
+        }
+        const nextDrafts = initialDrafts(nextProfile, nextMode);
+        setProfileId(nextProfile.id);
+        setModeId(nextMode.id);
+        setLayoutId(nextLayout.id);
+        setDrafts({
+          ...nextDrafts,
+          [nextLayout.id]: {
+            format: "registerPayload",
+            bytes: artifact.bytes as number[],
+            provenance: file.name,
+          },
+        });
+        setProjectSource("");
+        clearCompileResult();
+        return;
+      }
+      if (
+        lowerName.endsWith(".bin") ||
+        file.type === "application/octet-stream"
+      ) {
+        const bytes = [...new Uint8Array(await file.arrayBuffer())];
+        setDrafts((current) => ({
+          ...current,
+          [layout.id]: {
+            format: "binaryBlob",
+            bytes,
+            provenance: file.name,
+          },
+        }));
+      } else {
+        const source = await file.text();
+        setDrafts((current) => ({
+          ...current,
+          [layout.id]: {
+            format: "cArray",
+            source,
+            provenance: file.name,
+          },
+        }));
+      }
+      setProjectSource("");
+      clearCompileResult();
+    };
+    void load().catch((caught: unknown) => {
+      setError(caught instanceof Error ? caught.message : "file load failed");
+    });
+  };
+
+  const loadProjectFile = (input: HTMLInputElement) => {
+    const file = input.files?.[0];
+    input.value = "";
+    if (!file) {
+      return;
+    }
+    void file
+      .text()
+      .then((source) => {
+        const next = parsedProject(source);
+        const nextProfile = profiles.find(
+          (candidate) => candidate.id === next?.profileId,
+        );
+        const nextModeId = next?.waveformSets[0]?.controllerModeId;
+        if (nextProfile && nextModeId) {
+          const nextMode = modeFor(nextProfile, nextModeId);
+          const nextLayouts = activeLayouts(nextProfile, nextMode);
+          setProfileId(nextProfile.id);
+          setModeId(nextMode.id);
+          setLayoutId(nextLayouts[0]?.id ?? "");
+          setDrafts(initialDrafts(nextProfile, nextMode));
+        }
+        setProjectSource(source);
+        clearCompileResult();
+      })
+      .catch((caught: unknown) => {
+        setError(caught instanceof Error ? caught.message : "file load failed");
+      });
+  };
+
+  return (
+    <section className="grid min-w-0 gap-5 rounded-xl border border-zinc-800 bg-[#090b0f] p-4 text-zinc-100 shadow-2xl shadow-zinc-950/30 sm:p-5">
+      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-zinc-800 pb-4">
+        <div>
+          <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.22em] text-cyan-500">
+            <Gauge className="size-3.5" /> LUT laboratory / schema v2
+          </div>
+          <h2 className="mt-2 text-xl font-semibold tracking-tight text-white">
+            Compile workspace
+          </h2>
+          <p className="mt-1 max-w-2xl text-sm leading-6 text-zinc-500">
+            Import every active register for a controller mode, edit the decoded
+            IR, then verify the exact payload bytes.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => resetFor(profile, mode.id)}
+            className="border-zinc-700 bg-zinc-900 text-zinc-200 hover:bg-zinc-800"
+          >
+            <RefreshCcw className="size-3.5" /> New mode
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => void compilePayloads()}
+            disabled={isCompiling}
+            className="bg-cyan-500 text-zinc-950 hover:bg-cyan-400"
+          >
+            <Play className="size-3.5" />
+            {isCompiling ? "Compiling" : "Decode payloads"}
+          </Button>
+        </div>
+      </div>
+
+      <div className="grid gap-3 lg:grid-cols-3">
+        <label className="grid gap-1.5 text-xs text-zinc-500">
+          Controller
+          <select
+            value={profile.id}
+            onChange={(event) => {
+              const next =
+                profiles.find(
+                  (candidate) => candidate.id === event.target.value,
+                ) ?? firstProfile;
+              resetFor(next, next.defaultModeId);
+            }}
+            className="h-10 rounded border border-zinc-700 bg-zinc-950 px-3 text-sm text-zinc-100 outline-none focus:border-cyan-400"
+          >
+            {profiles.map((candidate) => (
+              <option key={candidate.id} value={candidate.id}>
+                {candidate.family}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="grid gap-1.5 text-xs text-zinc-500">
+          Controller mode
+          <select
+            value={mode.id}
+            onChange={(event) => resetFor(profile, event.target.value)}
+            className="h-10 rounded border border-zinc-700 bg-zinc-950 px-3 text-sm text-zinc-100 outline-none focus:border-cyan-400"
+          >
+            {profile.controllerModes.map((candidate) => (
+              <option key={candidate.id} value={candidate.id}>
+                {candidate.displayName}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="grid gap-1.5 text-xs text-zinc-500">
+          Active layout / editor track
+          <select
+            value={layout?.id ?? ""}
+            onChange={(event) => setLayoutId(event.target.value)}
+            className="h-10 rounded border border-zinc-700 bg-zinc-950 px-3 text-sm text-zinc-100 outline-none focus:border-amber-400"
+          >
+            {layouts.map((candidate) => (
+              <option key={candidate.id} value={candidate.id}>
+                {candidate.displayName}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      <div className="grid grid-cols-2 overflow-hidden rounded-lg border border-zinc-800 sm:grid-cols-4">
+        <Metric
+          label="command"
+          value={
+            layout?.commandByte === undefined
+              ? "-"
+              : byteLiteral(layout.commandByte)
+          }
+        />
+        <Metric
+          label="encoded bytes"
+          value={String(layout?.payloadLength ?? 0)}
+        />
+        <Metric
+          label="active tracks"
+          value={String(mode.activeTrackIds.length)}
+        />
+        <Metric
+          label="source format"
+          value={drafts[layout?.id ?? ""]?.format ?? "-"}
+        />
+      </div>
+
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
+        <div className="grid gap-2">
+          <div className="flex items-center justify-between gap-3">
+            <label
+              htmlFor="payload-source"
+              className="text-sm font-semibold text-zinc-200"
+            >
+              Raw payload · {layout?.id}
+            </label>
+            <input
+              ref={payloadFileRef}
+              type="file"
+              accept=".bin,.c,.h,.json,.txt,application/json,application/octet-stream,text/plain,text/x-c"
+              className="hidden"
+              onChange={(event) => loadPayloadFile(event.currentTarget)}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => payloadFileRef.current?.click()}
+              className="border-zinc-700 bg-zinc-900 text-zinc-200 hover:bg-zinc-800"
+            >
+              <Upload className="size-3.5" /> Load layout
+            </Button>
+          </div>
+          <textarea
+            id="payload-source"
+            value={draftText(drafts[layout?.id ?? ""])}
+            onChange={(event) => updateDraftText(event.currentTarget.value)}
+            spellCheck={false}
+            className="min-h-72 resize-y rounded-lg border border-zinc-800 bg-black p-4 font-mono text-xs leading-5 text-zinc-300 outline-none focus:border-cyan-500"
+          />
+        </div>
+
+        <Panel
+          title="Compile output"
+          icon={FileCode2}
+          metric={selectedExport?.id ?? "idle"}
+        >
+          <div className="grid gap-3 p-3">
+            {error ? (
+              <div className="flex items-start gap-2 rounded border border-rose-900/70 bg-rose-950/40 p-3 text-sm text-rose-200">
+                <AlertTriangle className="mt-0.5 size-4 shrink-0" /> {error}
+              </div>
+            ) : selectedExport ? (
+              <div className="flex items-start gap-2 rounded border border-emerald-900/70 bg-emerald-950/40 p-3 text-sm text-emerald-200">
+                <CheckCircle2 className="mt-0.5 size-4 shrink-0" /> Encoded
+                without diagnostics
+              </div>
+            ) : (
+              <Empty>Decode payloads or compile edited IR.</Empty>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={!selectedExport}
+                onClick={() =>
+                  downloadBytes(
+                    `${outputBase}.bin`,
+                    selectedExport?.bytes ?? [],
+                  )
+                }
+                className="border-zinc-700 bg-zinc-900 text-zinc-200 hover:bg-zinc-800"
+              >
+                <Download className="size-3.5" /> Raw
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={!selectedExport}
+                onClick={() =>
+                  selectedExport
+                    ? downloadText(
+                        `${outputBase}.lut.json`,
+                        artifactJson(selectedExport),
+                        "application/json",
+                      )
+                    : undefined
+                }
+                className="border-zinc-700 bg-zinc-900 text-zinc-200 hover:bg-zinc-800"
+              >
+                <Download className="size-3.5" /> JSON
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={!selectedExport}
+                onClick={() =>
+                  selectedExport
+                    ? downloadText(
+                        `${outputBase}.h`,
+                        artifactCHeader(selectedExport),
+                        "text/x-c",
+                      )
+                    : undefined
+                }
+                className="border-zinc-700 bg-zinc-900 text-zinc-200 hover:bg-zinc-800"
+              >
+                <Download className="size-3.5" /> Header
+              </Button>
+            </div>
+            <textarea
+              aria-label="C array output"
+              value={selectedExport?.cArray ?? ""}
+              readOnly
+              spellCheck={false}
+              className="min-h-48 resize-y rounded border border-zinc-800 bg-zinc-950 p-3 font-mono text-xs leading-5 text-zinc-400 outline-none"
+            />
+          </div>
+        </Panel>
+      </div>
+
+      {result.diagnostics.length > 0 ? (
+        <div className="grid max-h-72 gap-2 overflow-auto rounded-lg border border-zinc-800 p-3">
+          {result.diagnostics.map((diagnostic: ValidationDiagnostic, index) => (
+            <div
+              key={`${diagnostic.code}-${diagnostic.path ?? index}`}
+              className={`rounded border p-3 text-xs ${diagnosticTone(diagnostic.severity)}`}
+            >
+              <div className="font-mono">
+                {diagnostic.severity} · {diagnostic.code}
+                {diagnostic.path ? ` · ${diagnostic.path}` : ""}
+              </div>
+              <div className="mt-1 text-sm">{diagnostic.message}</div>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      <div className="rounded-lg border border-zinc-800 bg-zinc-900/30 p-3">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-zinc-100">
+              Waveform editor
+            </h3>
+            <p className="mt-1 text-xs text-zinc-600">
+              Changes update project JSON. Compile IR to regenerate payloads and
+              inspections.
+            </p>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            disabled={!project || isCompiling}
+            onClick={() => void compileProject()}
+            className="bg-amber-400 text-zinc-950 hover:bg-amber-300"
+          >
+            <Play className="size-3.5" /> Compile IR
+          </Button>
+        </div>
+        {project ? (
+          <WaveformEditor
+            project={project}
+            profile={profile}
+            selectedLayoutId={layout?.id ?? ""}
+            onChange={(next) => {
+              setProjectSource(`${JSON.stringify(next, null, 2)}\n`);
+              setResult(emptyResult);
+              setError(undefined);
+            }}
+          />
+        ) : (
+          <Empty>Decode all active payloads to begin editing.</Empty>
+        )}
+      </div>
+
+      <details className="rounded-lg border border-zinc-800 bg-zinc-950/50">
+        <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-zinc-300">
+          Advanced project JSON
+        </summary>
+        <div className="grid gap-3 border-t border-zinc-800 p-3">
+          <div className="flex flex-wrap gap-2">
+            <input
+              ref={projectFileRef}
+              type="file"
+              accept=".json,application/json"
+              className="hidden"
+              onChange={(event) => loadProjectFile(event.currentTarget)}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => projectFileRef.current?.click()}
+              className="border-zinc-700 bg-zinc-900 text-zinc-200 hover:bg-zinc-800"
+            >
+              <Upload className="size-3.5" /> Load project
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!projectSource}
+              onClick={() =>
+                downloadText(
+                  `${profile.id}-${mode.id}.project.json`,
+                  projectSource,
+                  "application/json",
+                )
+              }
+              className="border-zinc-700 bg-zinc-900 text-zinc-200 hover:bg-zinc-800"
+            >
+              <Download className="size-3.5" /> Save project
+            </Button>
+          </div>
+          <textarea
+            aria-label="Project JSON"
+            value={projectSource}
+            onChange={(event) => {
+              setProjectSource(event.currentTarget.value);
+              setResult(emptyResult);
+              setError(undefined);
+            }}
+            spellCheck={false}
+            className="min-h-80 resize-y rounded border border-zinc-800 bg-black p-4 font-mono text-xs leading-5 text-zinc-400 outline-none focus:border-amber-400"
+          />
+        </div>
+      </details>
+
+      <div className="grid gap-4 xl:grid-cols-2">
+        <SelectorPanel view={result.selectorViews[0]} />
+        <TimelinePanel timeline={timeline} trackId={selectedTrackId} />
+      </div>
+      <ByteInspector report={selectedImport} output={selectedExport} />
+
+      {selectedImport?.roundTrip.differences.length ? (
+        <Panel
+          title="Round-trip differences"
+          icon={AlertTriangle}
+          metric={`${selectedImport.roundTrip.differences.length} bytes`}
+        >
+          <div className="max-h-64 overflow-auto p-3 font-mono text-xs text-rose-300">
+            {selectedImport.roundTrip.differences.map((difference) => (
+              <div key={difference.byteOffset} className="py-1">
+                0x{difference.byteOffset.toString(16).padStart(3, "0")} ·{" "}
+                {String(difference.before)} → {String(difference.after)} ·{" "}
+                {difference.traces[0]?.path ?? "unmapped"}
+              </div>
+            ))}
+          </div>
+        </Panel>
+      ) : null}
+    </section>
   );
 }
